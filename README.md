@@ -4,6 +4,8 @@ A cinema on a server you can throw away. Paste a torrent link and it downloads t
 
 Your own computer never touches the downloaded files. The server that does can be erased with one command.
 
+![A film on the left, the chat on the right, and a countdown to the intermission](docs/room.jpg)
+
 ## Set it up
 
 **1. Rent a server.** Any VPS will do. Pick **Debian 13** or **Ubuntu 26.04**, at least 2 GB of memory, and disk space for twice your largest film. It should be a full virtual server (KVM), not a container, with ports 80 and 443 open. If you rent by the hour, [take more cores](#what-plays-and-how-soon).
@@ -42,6 +44,8 @@ The same with `--destroy` erases it. `--yes` skips the questions, and `./deploy.
 
 Sign in with the passphrase, paste a magnet link or a `.torrent` address, or drop a `.torrent` file on the page. The title goes up at once. Its letters fill in as the film downloads, then the line under it fills in while the film is made playable.
 
+![A season with its extras, each with a box to tick](docs/choose.png)
+
 - **You choose what to get.** A torrent with a single film starts by itself. If there is more in it, such as episodes, featurettes or bloopers, nothing is downloaded until you have picked from the list. Films and episodes start out ticked, extras do not.
 - **Names are cleaned up.** `www.Site.com - The.Long.Day.1998.1080p.BluRay.x264-GRP` becomes *The Long Day (1998)*. Rename anything that comes out wrong.
 - **Nothing else comes along.** Text files, pictures, programs, samples and adverts are skipped, and any scraps of them are deleted unopened. If a torrent has several copies of the same video, the largest wins.
@@ -61,6 +65,9 @@ Choose *Open a room*, or *Watch together* under a film, and send people the link
 - **Moderators.** Open *People*, or click a name in the chat, and choose *Make moderator*.
 - **Voting.** *Let everyone vote* puts the library to a vote, for the first film or the next one. Viewers can see your film titles while a vote is open, but they can only watch what the room is showing.
 - **Intermissions.** Open *Intermission* above the chat, choose how long, and then *Halfway*, *Every hour*, *In 5 min* or *Now*. *Halfway* and *Every hour* also count for the films after this one, if they last an hour or more. Everyone sees the countdown and gets a reminder five minutes and one minute before. The film stops and goes on by itself, even if the host and the moderators have gone to bed. It stops at a quiet moment near the mark, so nobody is cut off in the middle of a sentence. Pressing play ends it early.
+
+  ![The word Intermission and a countdown over the film](docs/intermission.jpg)
+
 - **Chat.** It lasts as long as the room, and is deleted with it. Links in messages are plain text and cannot be clicked.
 - **Removing someone** also stops their connection from coming back through the same link. If they return from another one, choose *Change the link*. Everyone already inside can stay.
 - **Keys.** Space pauses, arrows skip, `F` is full screen, `M` mutes, `C` hides the chat.
@@ -147,4 +154,4 @@ node --test tests/sync.test.mjs
 
 [DESIGN.md](DESIGN.md) explains how it is built, why, what it defends against, and what has and has not been tested.
 
-The fonts, League Gothic and Atkinson Hyperlegible Next, are under the SIL Open Font License. The code has no licence yet: add one before you publish it.
+The film in the pictures is *Big Buck Bunny*, © 2008 Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The fonts, League Gothic and Atkinson Hyperlegible Next, are under the SIL Open Font License. The code has no licence yet: add one before you publish it.

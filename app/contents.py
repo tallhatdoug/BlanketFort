@@ -88,8 +88,8 @@ def offer(torrent, files):
     listed.sort(key=lambda v: (v["group"] == "Specials", _natural(v["group"]),
                                int(years[v["n"]][1]) if all(years.values()) else 0))
     about = titles.name_of(listed[0]["title"] if len(films) == 1 else torrent)
-    for n in extras:
-        label = titles.title_from(files[n]["name"])
+    labels = {n: titles.title_from(files[n]["name"]) for n in extras}
+    for n, label in sorted(labels.items(), key=lambda item: _natural(item[1])):
         title = label if titles.plain(about) in titles.plain(label) else f"{about}: {label}"
         listed.append({"n": n, "title": title[:200], "label": label, "group": "Extras",
                        "size": size[n], "extra": True, "subs": subs[n]})

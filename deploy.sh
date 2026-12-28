@@ -55,7 +55,7 @@ while [ $# -gt 0 ]; do
 done
 
 FOLDER=$("${SSH[@]}" "$SERVER" 'umask 077; mktemp -d')
-tar -C "$HERE" --exclude=.git --exclude=__pycache__ -czf - . | "${SSH[@]}" "$SERVER" "tar -xzf - -C $FOLDER"
+tar -C "$HERE" --exclude=.git --exclude=__pycache__ --exclude=./docs -czf - . | "${SSH[@]}" "$SERVER" "tar -xzf - -C $FOLDER"
 [ -z "$VPN_FILE" ] || "${SSH[@]}" "$SERVER" "umask 077; cat > $FOLDER/tunnel.conf" <"$VPN_FILE"
 
 CODE=0

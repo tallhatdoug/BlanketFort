@@ -6,14 +6,13 @@ Your own computer never touches the downloaded files. The server that does can b
 
 ## Set it up
 
-**1. Rent a server.** Any VPS will do. Pick **Debian 13** or **Ubuntu 26.04**, at least 2 GB of memory, and disk space for twice your largest film. It should be a full virtual server (KVM), not a container, with ports 80 and 443 open.
+**1. Rent a server.** Any VPS will do. Pick **Debian 13** or **Ubuntu 26.04**, at least 2 GB of memory, and disk space for twice your largest film. It should be a full virtual server (KVM), not a container, with ports 80 and 443 open. If you rent by the hour, [take more cores](#what-plays-and-how-soon).
 
-**2. Run `deploy.sh` on it.** Press Enter three times.
+**2. Run `deploy.sh` on it.** Sign in to the server, paste this, and press Enter three times:
 
 ```
-scp blanketfort.tar.gz root@203.0.113.7:
-ssh root@203.0.113.7
-tar xzf blanketfort.tar.gz && cd blanketfort && ./deploy.sh
+mkdir blanketfort && curl -L https://github.com/tallhatdoug/BlanketFort/archive/main.tar.gz | tar xz -C blanketfort --strip-components 1
+./blanketfort/deploy.sh
 ```
 
 **3. Open the address it prints** and type the passphrase next to it. Paste a magnet link, and watch over HTTPS when it is ready.
@@ -22,7 +21,14 @@ You do not need a domain name. If you have one, point it at the server first and
 
 To erase everything: `./deploy.sh --destroy`, then delete the server at your provider so it stops costing money.
 
-You can also do step 2 from your own computer, without signing in to the server: `./deploy.sh root@203.0.113.7`, and the same with `--destroy`. `--yes` skips the questions, and `./deploy.sh --help` lists every option.
+You can also do step 2 from your own computer, without signing in to the server. While this repository is private, this is the way that works, because GitHub gives the files only to people it knows:
+
+```
+git clone https://github.com/tallhatdoug/BlanketFort && cd BlanketFort
+./deploy.sh root@203.0.113.7
+```
+
+The same with `--destroy` erases it. `--yes` skips the questions, and `./deploy.sh --help` lists every option.
 
 ### Ephemeral or persistent
 
@@ -36,8 +42,9 @@ You can also do step 2 from your own computer, without signing in to the server:
 
 Sign in with the passphrase, paste a magnet link or a `.torrent` address, or drop a `.torrent` file on the page. The title goes up at once. Its letters fill in as the film downloads, then the line under it fills in while the film is made playable.
 
+- **You choose what to get.** A torrent with a single film starts by itself. If there is more in it, such as episodes, featurettes or bloopers, nothing is downloaded until you have picked from the list. Films and episodes start out ticked, extras do not.
 - **Names are cleaned up.** `www.Site.com - The.Long.Day.1998.1080p.BluRay.x264-GRP` becomes *The Long Day (1998)*. Rename anything that comes out wrong.
-- **Only the film and its subtitles are kept.** Text files, pictures, programs, samples, trailers, extras and adverts are skipped, and any scraps of them are deleted unopened. If a torrent has several copies of the same video, the largest wins.
+- **Nothing else comes along.** Text files, pictures, programs, samples and adverts are skipped, and any scraps of them are deleted unopened. If a torrent has several copies of the same video, the largest wins.
 - **Subtitles are vetted.** Text subtitles are kept, whether they are inside the file or next to it. Each is reduced to plain words and timings, adverts are taken out, and the menu shows the language instead of a file name. Picture-based subtitles (from Blu-ray and DVD) are not supported.
 
 ## Watch together
@@ -47,12 +54,13 @@ Choose *Open a room*, or *Watch together* under a film, and send people the link
 |  | Host | Moderator | Viewer |
 |---|---|---|---|
 | Watch in sync, chat, vote, own volume and subtitles | yes | yes | yes |
-| Play, pause, skip, choose the film, start a vote | yes | yes | no |
+| Play, pause, skip, choose the film, start a vote, plan intermissions | yes | yes | no |
 | Remove viewers and their messages | yes | yes | no |
 | Choose moderators, change the link, close the room | yes | no | no |
 
 - **Moderators.** Open *People*, or click a name in the chat, and choose *Make moderator*.
 - **Voting.** *Let everyone vote* puts the library to a vote, for the first film or the next one. Viewers can see your film titles while a vote is open, but they can only watch what the room is showing.
+- **Intermissions.** Open *Intermission* above the chat, choose how long, and then *Halfway*, *Every hour*, *In 5 min* or *Now*. *Halfway* and *Every hour* also count for the films after this one, if they last an hour or more. Everyone sees the countdown and gets a reminder five minutes and one minute before. The film stops and goes on by itself, even if the host and the moderators have gone to bed. It stops at a quiet moment near the mark, so nobody is cut off in the middle of a sentence. Pressing play ends it early.
 - **Chat.** It lasts as long as the room, and is deleted with it. Links in messages are plain text and cannot be clicked.
 - **Removing someone** also stops their connection from coming back through the same link. If they return from another one, choose *Change the link*. Everyone already inside can stay.
 - **Keys.** Space pauses, arrows skip, `F` is full screen, `M` mutes, `C` hides the chat.
@@ -67,6 +75,7 @@ On the server:
 
 ```
 sudo fort add 'magnet:?xt=…' --wait     add a film and watch its progress
+sudo fort choose 3f2a                    pick from a torrent with several videos
 sudo fort list                           films, downloads and their short codes
 sudo fort room bunny                     open a room and print its link
 sudo fort link bunny                     stream link:  mpv "$(ssh root@server fort link bunny)"
@@ -98,8 +107,16 @@ sudo fort vpn status
 
 Everything ends up as an H.264 MP4, which nearly every browser, phone and TV can play.
 
-- **H.264 films** are repackaged without touching the picture. This takes seconds to a few minutes.
-- **HEVC, AV1, VP9, 10-bit, HDR and older formats** are converted. On two ordinary cores, 1080p HEVC ran at about 1.6 times normal speed, so a two-hour film takes well over an hour. If you can choose, pick H.264.
+| A two-hour film in… | What happens | Time on two ordinary cores |
+|---|---|---|
+| H.264 | Repackaged. The picture is not touched | seconds to a few minutes |
+| 1080p HEVC, 10-bit | Converted | a little over an hour |
+| 4K HDR | Made smaller, turned into ordinary colours, converted | two to three hours |
+
+These are worked out from short test clips, so a real film can take more or less. AV1, VP9 and older formats are converted too.
+
+- **If you can choose, pick H.264.** It is ready almost at once, and it never waits behind a film that is being converted.
+- **Otherwise, take more cores.** Converting uses every core there is, and a second one made it 1.8 times as fast. If you rent by the hour, take a bigger server for the evening.
 - One audio track is kept, in stereo. Set `AUDIO_LANG` to choose the language.
 - Archives, disc images and DVD folders are refused.
 
@@ -111,7 +128,7 @@ Edit `/etc/blanketfort/blanketfort.conf`, then run `sudo systemctl restart blank
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MAX_HEIGHT` | `1080` | Converted films are scaled down to this height |
+| `MAX_HEIGHT` | `1080` | Converted films are made to fit a 16:9 screen of this height |
 | `MAX_COPY_MBPS` | `20` | H.264 films above this bitrate are converted, so viewers can keep up |
 | `ALWAYS_REENCODE` | `0` | `1` redraws every picture, so no original video data reaches a viewer. Slow |
 | `AUDIO_LANG` | | Preferred audio track, for example `eng` |

@@ -186,7 +186,7 @@ def do_rename(options):
 def do_remove(options):
     queue = api("GET", "/api/queue")
     rows = [dict(r, kind="media") for r in films() + queue["media"]]
-    rows += [dict(r, kind="torrents") for r in queue["torrents"]]
+    rows += [dict(r, kind="torrents") for r in queue["torrents"] if r["state"] != "converting"]
     row = pick(rows, options.film)
     api("POST", f"/api/{row['kind']}/{row['id']}/remove")
     print(f"Removed {row.get('title') or row['name']}.")

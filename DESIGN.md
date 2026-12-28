@@ -28,7 +28,7 @@ Every program has its own system user and talks to the others through Unix socke
 ## The life of a torrent
 
 1. **Link.** A magnet link is rebuilt from its hash, name and trackers. Parameters that would make the client fetch other addresses are dropped.
-2. **File list.** The film and its subtitles are chosen. Samples, trailers, extras, short advert clips and lesser copies of the same video are left out, and so is everything that is not a video or subtitle. Scraps of the rest can still arrive, because torrents are cut into pieces without regard for where files begin, and because a magnet link has to start before its file list is known. They are never opened, and are deleted with the original. The download is refused if twice its size does not fit on the disk.
+2. **File list.** The worker sorts the videos into films or episodes, and extras such as featurettes and bloopers (`app/contents.py`). A lone film goes ahead. If there is a real choice, the torrent is stopped until the host has picked, and only the picks and their own subtitles are ever requested. The page can only pick from the list the worker made. Samples, short advert clips and lesser copies of the same video are not on it, and neither is anything that is not a video. Scraps of other files can still arrive, because torrents are cut into pieces without regard for where files begin. They are never opened, and are deleted with the original. The download does not start if twice its size does not fit on the disk.
 3. **Download.** Transmission checks every piece against the torrent's hashes. That proves you got what the torrent describes, not that it is safe or that it is a film.
 4. **Look inside.** ffprobe opens the file in the sandbox, with a short list of allowed containers and decoders. Playlist formats, which can make ffmpeg open other files, are not on it. A program renamed to `.mkv` stops here.
 5. **Rebuild.** ffmpeg writes a new MP4. Metadata, attachments, fonts, chapters and anything unusual in the original are left behind.
@@ -48,6 +48,31 @@ Every program has its own system user and talks to the others through Unix socke
 - **Server-sent events, not WebSockets,** for rooms. They are ordinary HTTP, they reconnect by themselves, and they need no extra protocol code.
 - **HTTPS without a domain.** Let's Encrypt has [issued certificates for bare IP addresses since January 2026](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability). They last six days and renew at half-life. [Certbot can request them from version 5.4](https://eff.org/deeplinks/2026/03/certbot-and-lets-encrypt-now-support-ip-address-certificates), but [Debian 13 has 4.0](https://tracker.debian.org/pkg/python-certbot). `app/tls.py` is a short stand-in built on certbot's own library. Debian's next release will not need it.
 
+## Where the time goes
+
+Is Python too slow for this? It would be, if it ever touched a film. It decides who may do what and starts other programs. The heavy work is done in C, C++ and assembly by ffmpeg and x264, nginx, Transmission, and the kernel's own WireGuard and disk encryption. JavaScript runs only in people's browsers.
+
+Measured on two cores, the same command given to ffmpeg by hand and through the whole converter:
+
+| | By hand | Converter | Python's share of the processor time |
+|---|---|---|---|
+| 2 h 40 min of H.264 with surround sound | 129.2 s | 133.7 s | 0.02% |
+| 1 minute of 1080p 10-bit HEVC | 35.8 s | 35.5 s | 0.02% |
+| 10 seconds of 4K HDR | 14.6 s | 14.9 s | 0.02% |
+
+The extra seconds in the first row are ffmpeg too: it checks the result, makes a poster and looks for quiet moments.
+
+What does make a difference is how ffmpeg is used:
+
+- **Not converting.** H.264 up to 20 Mbit/s keeps its picture and is only repackaged. A 3.9 GB film took 11 seconds, or a little over two minutes when its surround sound had to be turned into stereo.
+- **The right order.** Turning HDR into ordinary colours is slow and used to happen at full 4K. Now the picture is made smaller first. It looks the same.
+- **The right size.** Films are fitted into a 16:9 frame. Limiting only the height left widescreen 4K at 2592 by 1080, 1.8 times the pixels of 1920 by 800. Together with the point above, ten seconds of widescreen 4K HDR went from 25.6 to 10.9 seconds, in a file 40% smaller.
+- **The right preset.** x264's `veryfast` is the sweet spot. On the HEVC clip above, the next slower one took 64% longer for no measurable gain in quality. The next faster one saved 19% of the time and made the file 57% larger.
+- **Two lanes.** One film is converted at a time, because that already keeps every core busy. A second lane takes only films that need no converting, so they never wait behind one that does.
+- **Cores.** Two were 1.8 times as fast as one.
+
+Three ideas did not make it. A lookup table for the HDR colours was slower than the arithmetic. Reserving room for the MP4's index, instead of moving it to the front afterwards, saved under 3 seconds on that 3.9 GB film. ffmpeg's faster sound encoder would save most of a minute on a two-hour film, but [people have reported audible faults with it](https://trac.ffmpeg.org/ticket/8066).
+
 ## Rooms
 
 **One link.** A room has a single eight-character code. It gives a seat as a viewer and nothing more. Every other right belongs to a seat, and the host hands it out on the page. A link that leaks can never control the film.
@@ -63,6 +88,10 @@ Every program has its own system user and talks to the others through Unix socke
 ## How rooms stay in sync
 
 The server keeps one fact per room: the film was at this position at this moment, and is playing or paused. Each browser works out the server's clock from a few quick requests, then compares where its video is with where it should be. It ignores differences under 60 ms, changes speed by up to 10% for anything under a second, and jumps for more. Right after the host moves it is quicker to jump, because everyone expects one. The host's player follows the same rule as everyone else's.
+
+**Intermissions** belong to that same fact, not to a timer. Next to the position, the server keeps a short list: at this point in the film, stand still for this long. The browser and the server run the same small calculation on it (`momentAt` in `static/sync.js`, `moment` in `app/rooms.py`, checked against the same cases in `tests/moments.json`). So an intermission begins and ends on every screen without anyone sending a signal. Nobody in charge has to be there, someone who joins in the middle sees the right countdown, and a restart of the server changes nothing. The reminders are worked out the same way, on each screen.
+
+After a film is converted, ffmpeg looks for the longest silence within three minutes of the middle and of every full hour. An intermission planned for that spot moves there, so that it does not cut a sentence in half.
 
 ## The VPN
 
@@ -86,15 +115,17 @@ The whole install was run on a virtual server with a real kernel, systemd and Ap
 | Setup | On a pristine server: `./deploy.sh` and three presses of Enter. Also from another machine over SSH, as root and as a sudo user, with a domain name, as an upgrade from the previous version with films and an open room, and again after an ephemeral restart |
 | Erase and restart | `--destroy` left no files, users, services or rules behind. Persistent mode came back complete after a restart. Ephemeral mode came back empty, and the place on the raw disk where a film had been held only encrypted data |
 | Torrents | Real downloads from a local tracker and seeder: magnet, `.torrent` file and web address |
+| Choosing files | A film with extras, season packs, two seasons in folders, an 800-episode show, and hostile file lists. On a nearly full disk, on desktop and phone screens, from the command line, and with nobody there to answer |
 | Titles | 1,014 real release names from the test collection of [guessit](https://github.com/guessit-io/guessit). 842 gave the title it expects and, for films, the year. Most of the others are readable too, and differ in details such as keeping *Part III* or a second title |
 | Subtitles | Inside the file and beside it, `.srt` and `.ass`, in UTF-8, UTF-16, Western and Cyrillic code pages, with adverts, watermarks, drawings and scripts in them |
 | Hostile input | Renamed programs, noise, playlists, half files, path escapes, broken names, scripts as titles and chat messages |
 | Sandboxes | A probe ran inside each one and tried networks, keys, files, sockets and SQL |
-| Room permissions | 75 requests as a stranger, viewer, moderator and removed person, including every action above their role |
+| Permissions | 131 requests as a stranger, library guest, viewer, moderator and removed person, including every action above their role |
 | Rooms | Up to six people at once on screens from phone to desktop size, usually within 0.15 s of each other, one of them on a slow link with 180 ms of delay. Chrome, WebKitGTK (Safari's engine) and a Firefox-based browser together chatted, voted, got promoted and stayed within 0.02 s |
+| Intermissions | With the host gone and only viewers left, with someone joining in the middle, and with the whole server restarted during one. Afterwards everyone was back in step within 0.05 s, in Chrome, WebKitGTK and a Firefox-based browser. Every control was tried by the host or a moderator, on screens from 360 to 1,360 pixels wide |
 | Load | 150 people in one room. Chat at ten messages a second reached everyone in about 10 ms and used 10% of one core. This measured the web app, not the video traffic |
 | Failures | The website, database and web app were all restarted in the middle of a film. Everyone was back in step within seconds, with the chat intact |
-| VPN | A stand-in for the Mullvad and IVPN services, with packet captures. The tunnel was cut and its service killed in the middle of downloads, and the server was restarted. No download traffic left outside the tunnel |
+| VPN | A stand-in for the Mullvad and IVPN services, with packet captures and counters. The tunnel was cut and its service killed in the middle of downloads, and the server was restarted. No download traffic left outside the tunnel |
 | Certificates | Let's Encrypt's own test server, Pebble: IP address, domain and renewal |
 
 **Not tested:** Debian 13, real Mullvad or IVPN accounts, the live Let's Encrypt service, and real iPhones, Android phones and TVs. How the page behaves with a phone's own keyboard open was only simulated. The VPN requests follow the source code of [Mullvad's](https://github.com/mullvad/mullvadvpn-app) and [IVPN's](https://github.com/ivpn/desktop-app) own apps. If either has changed, a WireGuard file from the provider's website works without them.

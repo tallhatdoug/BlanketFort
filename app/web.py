@@ -14,9 +14,10 @@ import time
 import unicodedata
 
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from . import auth, links, rooms, titles
+from . import auth, contents, disk, links, rooms, titles
 from .config import CONF, RUN, STATE
 from .scgi import EventStream, Reject, Response, serve
 
@@ -374,14 +375,15 @@ async def stream_link(app, req, who, media):
 
 @route("GET", "/api/queue", "admin")
 async def queue(app, req, who):
-    disk = os.statvfs(STATE)
+    space = os.statvfs(STATE)
     try:
         with open(f"{RUN}/vpn.json", encoding="utf-8") as handle:
             vpn = json.load(handle)
     except (OSError, ValueError):
         vpn = None
     torrents = await app.all(
-        "SELECT id, name, state, error, size_bytes AS size, done_bytes AS done, rate, peers, "
+        "SELECT id, name, CASE WHEN state = 'choosing' AND picked IS NOT NULL THEN 'starting' ELSE state END AS state, "
+        "coalesce(jsonb_array_length(files), 0) AS videos, error, size_bytes AS size, done_bytes AS done, rate, peers, "
         "extract(epoch FROM now() - coalesce(started_at, added_at))::int AS seconds "
         "FROM torrents WHERE NOT remove ORDER BY added_at")
     for torrent in torrents:
@@ -392,7 +394,8 @@ async def queue(app, req, who):
             "SELECT id, torrent_id AS torrent, title, state, progress, error, "
             "extract(epoch FROM now() - began_at)::int AS seconds FROM media "
             "WHERE state <> 'ready' AND NOT remove ORDER BY added_at, position"),
-        "disk": {"free": disk.f_bavail * disk.f_frsize, "total": disk.f_blocks * disk.f_frsize},
+        "disk": {"free": space.f_bavail * space.f_frsize, "total": space.f_blocks * space.f_frsize,
+                 "room": disk.room((await app.one(disk.PROMISED))["n"])},
         "vpn": vpn, "mode": CONF["MODE"]}
 
 
@@ -405,6 +408,31 @@ async def add_torrent(app, req, who):
     _, link, name = links.parse_link(req.json().get("link", ""))
     return await app.one("INSERT INTO torrents (link, name) VALUES (%s, %s) RETURNING id, name",
                          link, text(name))
+
+
+async def choices(app, torrent):
+    row = await app.one("SELECT files FROM torrents WHERE id = %s AND state = 'choosing' AND NOT remove", torrent)
+    if not row:
+        raise Reject(404, "There is nothing to choose for that download.")
+    return row["files"]
+
+
+@route("GET", "/api/torrents/{torrent}/files", "admin")
+async def torrent_files(app, req, who, torrent):
+    """The videos in a torrent that is waiting to hear which ones to download."""
+    shown = ("n", "label", "group", "size", "extra")
+    return {"files": [{key: video[key] for key in shown} for video in await choices(app, torrent)]}
+
+
+@route("POST", "/api/torrents/{torrent}/pick", "admin")
+async def pick_files(app, req, who, torrent):
+    offered, picked = {video["n"] for video in await choices(app, torrent)}, req.json().get("files")
+    if not isinstance(picked, list) or not picked or not all(type(n) is int and n in offered for n in picked):
+        raise Reject(400, "Choose at least one video.")
+    if len(picked) > contents.MAX_PICKED:
+        raise Reject(400, f"Choose at most {contents.MAX_PICKED} at a time.")
+    await app.run("UPDATE torrents SET picked = %s WHERE id = %s AND state = 'choosing'",
+                  Jsonb(sorted(set(picked))), torrent)
 
 
 @route("POST", "/api/torrents/{torrent}/remove", "admin")

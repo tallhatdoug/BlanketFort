@@ -1,6 +1,7 @@
 // The front of house: codes and sign-in, the board of films, downloads, rooms and sharing.
 
 import { api, bytes, copy, el, fill, runtime, sure, trackName } from "/static/common.js";
+import { createPicker } from "/static/picker.js";
 
 const main = document.getElementById("main");
 const facts = document.getElementById("facts");
@@ -131,7 +132,26 @@ function arrivingRow(item) {
     el("div.news", {}, el("span", {}),
       sure(el("button.also", { type: "button" }, item.failed ? "Dismiss" : "Stop"),
         item.failed ? "Dismiss it?" : "Stop and delete?",
-        act(async () => { await api("POST", item.remove); await refresh(); }))));
+        act(async () => { await api("POST", item.remove); await refresh(); }))),
+    item.choosing && pickerFor(item.choosing));
+}
+
+const pickers = new Map();       // torrent id -> its list. Kept, so that ticks survive an update
+
+function pickerFor(id) {
+  if (!pickers.has(id)) {
+    const entry = { place: el("div"), picker: null };
+    pickers.set(id, entry);
+    api("GET", "/api/torrents/" + id + "/files").then((got) => {
+      entry.picker = createPicker(got.files, act(async (files) => {
+        await api("POST", "/api/torrents/" + id + "/pick", { files });
+        await refresh();
+      }));
+      entry.picker.fits(shown.queue.disk.room);
+      entry.place.append(entry.picker.node);
+    }).catch((problem) => { pickers.delete(id); complain(problem); });
+  }
+  return pickers.get(id).place;
 }
 
 function updateArriving(node, item) {
@@ -140,6 +160,7 @@ function updateArriving(node, item) {
   letters.style.setProperty("--in", Math.round(item.done * 100) + "%");
   node.style.setProperty("--ready", Math.round((item.converted || 0) * 100) + "%");
   node.querySelector(".news span").textContent = item.news;
+  node.classList.toggle("wrong", Boolean(item.wrong));
 }
 
 const people = (n) => (n === 1 ? "1 person" : n + " people");
@@ -163,7 +184,12 @@ function arrivals(queue) {
     else if (t.state === "finding") {
       row.news = t.peers ? "Asking " + people(t.peers) + " what is in it" : "Looking for people who share this";
       if (t.seconds > 300) row.news += " (" + Math.round(t.seconds / 60) + " min so far)";
-    } else if (t.state === "downloading") {
+    } else if (t.state === "choosing") {
+      row.choosing = t.id;
+      row.news = t.error || t.videos + " videos. Choose what to download.";
+      row.wrong = Boolean(t.error);
+    } else if (t.state === "starting") row.news = "Starting";
+    else if (t.state === "downloading") {
       row.done = t.size ? t.done / t.size : 0;
       row.news = Math.floor(row.done * 100) + "%, " + bytes(t.rate) + "/s from " +
         people(t.peers) + downloadLeft(t);
@@ -191,9 +217,15 @@ let kept = new Map();            // rows already on the board, so an update neve
 
 function redraw() {
   const rows = [];
-  for (const item of shown.queue ? arrivals(shown.queue) : []) {
-    rows.push({ key: item.remove, looks: String(item.failed), build: () => arrivingRow(item),
+  const arriving = shown.queue ? arrivals(shown.queue) : [];
+  for (const item of arriving) {
+    rows.push({ key: item.remove, looks: String(item.failed) + item.choosing, build: () => arrivingRow(item),
                 update: (node) => updateArriving(node, item) });
+  }
+  document.title = arriving.some((item) => item.choosing) ? "Choose what to download" : "Blanketfort";
+  for (const id of Array.from(pickers.keys())) {
+    if (!shown.queue.torrents.some((t) => t.id === id)) pickers.delete(id);
+    else if (pickers.get(id).picker) pickers.get(id).picker.fits(shown.queue.disk.room);
   }
   for (const film of shown.films) {
     rows.push({ key: film.id, looks: JSON.stringify([film, openFilm === film.id]),
@@ -290,7 +322,7 @@ async function refresh() {
     if (me.admin) {
       shown.queue = got[1];
       shown.rooms = got[2].rooms;
-      busy = arrivals(got[1]).some((item) => !item.failed);
+      busy = arrivals(got[1]).some((item) => !item.failed && !item.choosing);
       showFacts(got[1]);
       if (!roomsArea.contains(document.activeElement)) redrawRooms();
     }

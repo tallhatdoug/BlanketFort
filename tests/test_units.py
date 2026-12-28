@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import auth, links, rooms, scgi, subtitles, titles
+from app import auth, contents, links, rooms, scgi, subtitles, titles
 
 
 class Links(unittest.TestCase):
@@ -37,38 +37,74 @@ class Links(unittest.TestCase):
             with self.assertRaises(links.BadLink):
                 links.check_torrent_file(bad)
 
-    def choose(self, *pairs):
-        videos, subs = links.choose_files([{"name": n, "length": size} for n, size in pairs])
-        return [pairs[i][0] for i in videos], [pairs[i][0] for i in subs]
 
-    def test_only_the_film_and_its_subtitles_are_wanted(self):
-        videos, subs = self.choose(
+class Contents(unittest.TestCase):
+    def offer(self, *pairs, torrent=None):
+        self.videos, self.ask = contents.offer(torrent or pairs[0][0].split("/")[0],
+                                               [{"name": n, "length": size} for n, size in pairs])
+        self.names = [pairs[v["n"]][0] for v in self.videos]
+        return [(v["label"], v["extra"]) for v in self.videos]
+
+    def test_one_film_is_no_question(self):
+        self.assertEqual(self.offer(
             ("F/film.mkv", 9_000), ("F/Sample/sample.mkv", 100), ("F/setup.exe", 5_000),
             ("F/film.eng.srt", 10), ("F/cover.jpg", 50), ("F/film.mkv.lnk", 50),
             ("F/Downloaded from www.site.com.txt", 5), ("F/www.site.com.mp4", 300), ("F/RARBG.mp4", 200),
-            ("F/Featurettes/The Making Of.mkv", 1_500), ("F/film-trailer.mp4", 400), ("F/intro.mp4", 20))
-        self.assertEqual((videos, subs), (["F/film.mkv"], ["F/film.eng.srt"]))
+            ("F/film-trailer.mp4", 400), ("F/intro.mp4", 20)), [("F", False), ("Film-Trailer", True)])
+        self.assertFalse(self.ask)
+        self.assertEqual(self.videos[0]["subs"], [3])
+
+    def test_what_comes_with_a_film_is_offered_but_not_wanted_by_default(self):
+        self.assertEqual(self.offer(
+            ("The.Moth.2011.1080p-GRP/grp-moth.mkv", 9_000), ("The.Moth.2011.1080p-GRP/Featurettes/The.Road.to.Making.It.mkv", 40),
+            ("The.Moth.2011.1080p-GRP/Extras/Full Documentary.mkv", 8_000), ("The.Moth.2011.1080p-GRP/Extras/Gag_Reel.mkv", 30),
+            ("The.Moth.2011.1080p-GRP/Extras/Gag_Reel.srt", 1), ("The.Moth.2011.1080p-GRP/English.srt", 1)),
+            [("The Moth (2011)", False), ("Full Documentary", True), ("Gag Reel", True), ("The Road to Making It", True)])
+        self.assertTrue(self.ask)
+        self.assertEqual([v["title"] for v in self.videos][1:3], ["The Moth: Full Documentary", "The Moth: Gag Reel"])
+        self.assertEqual([v["subs"] for v in self.videos], [[5], [], [4], []])
+
+    def test_a_season_with_everything(self):
+        got = self.offer(*[(f"Show.S01/Show.S01E0{e}.{t}.720p.mkv", 900) for e, t in ((1, "Pilot"), (2, "The.Interview"))],
+                         ("Show.S01/Bloopers.mkv", 5), ("Show.S01/Specials/Show.S00E01.Christmas.mkv", 800))
+        self.assertEqual(got, [("S01E01 Pilot", False), ("S01E02 The Interview", False), ("S00E01 Christmas", False), ("Bloopers", True)])
+        self.assertEqual([v["group"] for v in self.videos], ["Season 1", "Season 1", "Specials", "Extras"])
+        self.assertEqual(self.videos[3]["title"], "Show: Bloopers")
+
+    def test_seasons_named_only_by_their_folder(self):
+        self.offer(*[(f"Ferry (Complete Series)/Season {s}/{e:02d} - Fog.mkv", 9) for s in (10, 2) for e in (1, 2)])
+        self.assertEqual([v["title"] for v in self.videos], [f"Ferry S{s:02d}E{e:02d} Fog" for s in (2, 10) for e in (1, 2)])
 
     def test_a_film_about_a_trailer_is_still_a_film(self):
-        self.assertEqual(self.choose(("Trailer Park/Trailer Park.mkv", 9_000))[0], ["Trailer Park/Trailer Park.mkv"])
+        self.assertEqual(self.offer(("Trailer Park/Trailer Park.mkv", 9_000)), [("Trailer Park", False)])
+        self.assertEqual(self.offer(("Bonus/Extras/a.mkv", 9_000), ("Bonus/Extras/b.mkv", 900)), [("A", False), ("B", False)])
 
     def test_the_best_of_several_copies(self):
-        self.assertEqual(self.choose(("n/night.mpeg", 900), ("n/night_512kb.mp4", 200), ("n/night.ogv", 300),
-                                     ("n/night-720p.mp4", 700))[0], ["n/night.mpeg"])
-        self.assertEqual(len(self.choose(("n/night.cd1.avi", 9), ("n/night.cd2.avi", 9))[0]), 2)
+        self.offer(("n/night.mpeg", 900), ("n/night_512kb.mp4", 200), ("n/night.ogv", 300), ("n/night-720p.mp4", 700))
+        self.assertEqual(self.names, ["n/night.mpeg"])
+        self.assertFalse(self.ask)
+        self.assertEqual(len(self.offer(("n/night.cd1.avi", 9), ("n/night.cd2.avi", 9))), 2)
 
     def test_order_and_limits(self):
-        self.assertEqual(self.choose(("e10.mkv", 5), ("e9.mkv", 5), ("e1.mkv", 5))[0], ["e1.mkv", "e9.mkv", "e10.mkv"])
+        self.offer(("e10.mkv", 5), ("e9.mkv", 5), ("e1.mkv", 5), torrent="x")
+        self.assertEqual(self.names, ["e1.mkv", "e9.mkv", "e10.mkv"])
+        self.offer(("T/Boat.1995.mkv", 5), ("T/Boat.2.1999.mkv", 5))
+        self.assertEqual(self.names, ["T/Boat.1995.mkv", "T/Boat.2.1999.mkv"])
         for bad in ([("a.rar", 5)], [("a.exe", 5)], [("a.mkv", 0)],
-                    [(f"{i}.mkv", 5) for i in range(links.MAX_VIDEOS + 1)]):
-            with self.assertRaises(links.BadLink):
-                self.choose(*bad)
+                    [(f"{i}.mkv", 5) for i in range(contents.MAX_OFFERED + 1)]):
+            with self.assertRaises(contents.NothingToWatch):
+                self.offer(*bad)
 
     def test_subtitles_go_with_their_episode(self):
-        videos = ["S/e1.mkv", "S/e2.mkv"]
-        subs = ["S/e1.en.srt", "S/e2.en.srt", "S/Subs/e2/2_English.srt"]
-        self.assertEqual(links.subtitles_for(videos[1], subs, videos), subs[1:])
-        self.assertEqual(links.subtitles_for(videos[0], subs, videos[:1]), subs)
+        self.offer(("S/e1.mkv", 9), ("S/e2.mkv", 9), ("S/e1.en.srt", 1), ("S/e2.en.srt", 1), ("S/Subs/e2/2_English.srt", 1))
+        self.assertEqual([v["subs"] for v in self.videos], [[2], [3, 4]])
+
+    def test_a_huge_or_hostile_list_does_not_take_long(self):
+        import time
+        started = time.monotonic()
+        self.offer(*[(f"P/Season {i % 40}/" + "S.a-" * 50 + f"{i}.trailer.mkv", 900 + i) for i in range(contents.MAX_OFFERED)])
+        self.offer(*[("P/" + "(www. " * 300 + f"{i}.mkv", 900 + i) for i in range(50)])
+        self.assertLess(time.monotonic() - started, 8)
 
 
 class Titles(unittest.TestCase):
@@ -110,6 +146,8 @@ class Titles(unittest.TestCase):
                          ["Show Name S01E01", "Show Name 02 - Second", "Show Name S01E03"])
         self.assertEqual(titles.titles_for("The Long Day 1998", ["The.Long.Day.1998.CD1.avi", "The.Long.Day.1998.CD2.avi"]),
                          ["The Long Day (1998), part 1", "The Long Day (1998), part 2"])
+        self.assertEqual(titles.titles_for("x", ["Film.Extended.Cut.1999.1080p.mkv", "Film.Theatrical.Cut.1999.1080p.mkv"]),
+                         ["Film (1999), Extended", "Film (1999), Theatrical"])
 
     def test_no_name_takes_long(self):
         import time

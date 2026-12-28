@@ -15,8 +15,9 @@ CREATE TABLE IF NOT EXISTS torrents (
     file        bytea,
     name        text NOT NULL DEFAULT '',
     hash        text,
-    state       text NOT NULL DEFAULT 'queued'
-                CHECK (state IN ('queued', 'finding', 'downloading', 'converting', 'done', 'failed')),
+    state       text NOT NULL DEFAULT 'queued',
+    files       jsonb,                  -- the videos in it, once that is known. See contents.py
+    picked      jsonb,                  -- which of them to download, as file numbers
     error       text,
     size_bytes  bigint NOT NULL DEFAULT 0,
     done_bytes  bigint NOT NULL DEFAULT 0,
@@ -99,6 +100,11 @@ CREATE INDEX IF NOT EXISTS chat_by_room ON chat (room_id, id);
 -- Columns that came later, for a server that was set up before them.
 ALTER TABLE media ADD COLUMN IF NOT EXISTS slow boolean NOT NULL DEFAULT false;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS began_at timestamptz;
+ALTER TABLE torrents ADD COLUMN IF NOT EXISTS files jsonb;
+ALTER TABLE torrents ADD COLUMN IF NOT EXISTS picked jsonb;
+ALTER TABLE torrents DROP CONSTRAINT IF EXISTS torrents_state_check;
+ALTER TABLE torrents ADD CONSTRAINT torrents_state_check CHECK (
+    state IN ('queued', 'finding', 'choosing', 'downloading', 'converting', 'failed'));
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, "blanketfort-web", "blanketfort-worker";
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
@@ -106,13 +112,13 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 -- The web app faces the internet. It can ask for work, but it cannot mark anything ready
 -- or choose which file on disk an entry points to.
 GRANT SELECT ON torrents, media TO "blanketfort-web";
-GRANT INSERT (link, file, name), UPDATE (remove) ON torrents TO "blanketfort-web";
+GRANT INSERT (link, file, name), UPDATE (picked, remove) ON torrents TO "blanketfort-web";
 GRANT UPDATE (title, remove) ON media TO "blanketfort-web";
 GRANT SELECT, INSERT, UPDATE, DELETE ON settings, sessions, invites, rooms, members, chat TO "blanketfort-web";
 
 -- The worker never sees sessions, codes, chat, or the admin passphrase hash.
 GRANT SELECT, DELETE ON torrents, media TO "blanketfort-worker";
-GRANT UPDATE (name, hash, state, error, size_bytes, done_bytes, rate, peers, started_at)
+GRANT UPDATE (name, hash, state, files, picked, error, size_bytes, done_bytes, rate, peers, started_at)
     ON torrents TO "blanketfort-worker";
 GRANT INSERT (torrent_id, title, source, source_subs, position) ON media TO "blanketfort-worker";
 GRANT UPDATE (state, slow, began_at, progress, error, method, duration, width, height, size_bytes, subs)

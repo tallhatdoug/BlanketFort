@@ -20,13 +20,12 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from . import links, subtitles, titles
+from . import contents, disk, subtitles
 from .config import CONF, RUN, STATE
 from .transmission import Transmission, TransmissionError
 
 INCOMING, WORK, LIBRARY = (os.path.join(STATE, name) for name in ("incoming", "work", "library"))
 FIND_MINUTES = 60                # give up looking for a magnet's file list after this
-SPARE = 1 << 30                  # always leave this much disk free
 FIELDS = ["hash_string", "name", "error", "error_string", "metadata_percent_complete", "files",
           "size_when_done", "left_until_done", "rate_download", "peers_connected"]
 
@@ -94,6 +93,7 @@ class Downloads:
 
     def tick(self):
         rows = self.db.execute("SELECT id::text, link, file, hash, state, remove, size_bytes, "
+                               "picked IS NOT NULL AS answered, "
                                "extract(epoch FROM now() - started_at) AS age "
                                "FROM torrents ORDER BY added_at").fetchall()
         for row in [r for r in rows if r["remove"]]:
@@ -109,6 +109,8 @@ class Downloads:
                 active.append(row)
         if active:
             self.follow(active)
+        for row in [r for r in rows if r["state"] == "choosing" and r["answered"]]:
+            self.carefully(self.answered, row)
         self.finish([r for r in rows if r["state"] == "converting"])
         self.remove_media()
         if time.monotonic() - self.swept > 60:
@@ -164,44 +166,67 @@ class Downloads:
                 self.hand_over(torrent, now)
 
     def choose(self, torrent, now):
-        """The file list has arrived: keep video and subtitles, refuse everything else."""
-        files = now["files"]
+        """The file list has arrived. A film goes ahead by itself. If there is more to choose from,
+        nothing is downloaded until the host has said which files to get."""
         try:
-            videos, subtitle_files = links.choose_files(files)
-        except links.BadLink as problem:
+            videos, ask = contents.offer(now["name"], now["files"])
+        except contents.NothingToWatch as problem:
             return self.fail(torrent, problem)
-        wanted = videos + subtitle_files
-        size = sum(files[i]["length"] for i in wanted)
-        promised = self.db.execute("SELECT coalesce(sum(2 * size_bytes - done_bytes), 0) AS n FROM "
-                                   "torrents WHERE state IN ('downloading', 'converting')").fetchone()["n"]
-        disk = os.statvfs(STATE)
-        room = disk.f_bavail * disk.f_frsize - SPARE - int(promised)
-        if 2 * size > room:    # the original and the converted copy exist side by side for a while
-            return self.fail(torrent, f"Not enough disk space: this needs {2 * size / 1e9:.1f} GB "
-                                      f"free and there is {max(0, room) / 1e9:.1f} GB.")
-        unwanted = sorted(set(range(len(files))) - set(wanted))
+        for video in videos:
+            video.update({part: clean(video[part], 200) for part in ("title", "label", "group")})
+        self.update(torrent, name=clean(now["name"], 200), files=Jsonb(videos))
+        if ask:
+            self.client.call("torrent_stop", ids=[torrent["hash"]])
+            return self.update(torrent, state="choosing", peers=0)
+        problem = self.fetch(torrent, now, [v for v in videos if not v["extra"]])
+        if problem:
+            self.fail(torrent, problem)
+
+    def answered(self, torrent):
+        row = self.db.execute("SELECT files, picked FROM torrents WHERE id = %s", (torrent["id"],)).fetchone()
+        found = self.client.call("torrent_get", ids=[torrent["hash"]], fields=FIELDS)["torrents"]
+        if not found:
+            return self.fail(torrent, "The torrent client lost this download. Add it again.")
+        problem = self.fetch(torrent, found[0], [v for v in row["files"] if v["n"] in row["picked"]])
+        if problem:                         # ask again, and say why
+            self.update(torrent, picked=None, error=problem)
+
+    def fetch(self, torrent, now, videos):
+        """Download these and their subtitles, and nothing else. Returns what is in the way, if
+        anything is."""
+        files = now["files"]
+        wanted = {n for video in videos for n in (video["n"], *video["subs"])}
+        size, room = sum(files[n]["length"] for n in wanted), disk.room(self.db.execute(disk.PROMISED).fetchone()["n"])
+        if not wanted:
+            return "Choose at least one video."
+        if size > room:
+            return (f"Not enough disk space. This is {disk.size(size)} and there is room for {disk.size(room)}, "
+                    "because everything is on the disk twice while it is made playable.")
+        unwanted = sorted(set(range(len(files))) - wanted)
         if unwanted:
             self.client.call("torrent_set", ids=[torrent["hash"]], files_unwanted=unwanted)
         self.client.call("torrent_start", ids=[torrent["hash"]])
-        self.update(torrent, state="downloading", name=clean(now["name"], 200), size_bytes=size)
+        self.update(torrent, state="downloading", size_bytes=size, error=None,
+                    picked=Jsonb([video["n"] for video in videos]))
+        return None
 
     def hand_over(self, torrent, now):
         """Every wanted piece has passed its hash check. Stop sharing and queue conversions."""
         self.client.call("torrent_stop", ids=[torrent["hash"]])
-        videos, subtitle_files = links.choose_files(now["files"])
-        names = [now["files"][i]["name"] for i in videos]
-        extras = [now["files"][i]["name"] for i in subtitle_files]
-        shown = titles.titles_for(now["name"], names)
+        row = self.db.execute("SELECT files, picked FROM torrents WHERE id = %s", (torrent["id"],)).fetchone()
+        videos = [v for v in row["files"] if v["n"] in row["picked"]]
+
+        def path(n):
+            return clean(f"{torrent['id']}/{now['files'][n]['name']}", 4000)
+
         with self.db.transaction():
-            for position, name in enumerate(names):
-                subs = [f"{torrent['id']}/{s}" for s in links.subtitles_for(name, extras, names)]
+            for position, video in enumerate(videos):
                 self.db.execute(
                     "INSERT INTO media (torrent_id, title, source, source_subs, position) "
                     "VALUES (%s, %s, %s, %s, %s)",
-                    (torrent["id"], clean(shown[position], 200),
-                     clean(f"{torrent['id']}/{name}", 4000), Jsonb([clean(s, 4000) for s in subs]), position))
+                    (torrent["id"], video["title"], path(video["n"]), Jsonb([path(n) for n in video["subs"]]), position))
             self.update(torrent, state="converting", rate=0, peers=0)
-        log("torrent", torrent["id"], "downloaded,", len(names), "video(s)")
+        log("torrent", torrent["id"], "downloaded,", len(videos), "video(s)")
 
     def finish(self, converting):
         """Once every video is dealt with, delete the original download."""

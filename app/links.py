@@ -1,25 +1,11 @@
-"""Checking torrent links, and choosing which files in a torrent are worth having."""
+"""Checking torrent links before anything else sees them."""
 
 import base64
 import os
 import re
 import urllib.parse
 
-from .titles import VIDEO
-
-SUBTITLES = {".srt", ".vtt", ".ass", ".ssa"}
-ARCHIVES = {".rar", ".zip", ".7z", ".tar", ".gz", ".iso"}
-MAX_VIDEOS = 60
 MAX_TRACKERS = 40
-
-# Videos that come along with a film without being the film.
-EXTRAS = re.compile(
-    r"(?i)(?:^|/)[^/]*\b(?:samples?|trailers?|extras?|featurettes?|bonus|special features|behind the scenes|deleted scenes|"
-    r"interviews?|creditless|promos?)\b[^/]*/"                                       # in a folder of that name
-    r"|\b(?:samples?|trailers?|promos?|rarbg|etrg|nc(?:op|ed)\w*|creditless)\b[^/]*$"   # or named so
-    r"|(?:\bwww\.|\.(?:com|net|org|to|mx|me|tv))[^/]*$")                             # or an advert for a site
-# Endings that tell apart copies of the same video: film_512kb.mp4, film-720p.mp4, film.ogv
-COPY = re.compile(r"(?i)(?:[ ._-]+(?:512kb|\d{3,4}p|[48]k|ia|hd|sd|small|large|mobile|original|h\.?26[45]|x26[45]|hevc|mpeg4))+$")
 
 
 class BadLink(ValueError):
@@ -84,46 +70,3 @@ def check_torrent_file(data):
     found = re.search(rb"4:name(\d{1,4}):", data)
     name = data[found.end():found.end() + int(found[1])] if found else b""
     return name.decode("utf-8", "replace") or "Torrent file"
-
-
-def choose_files(files):
-    """Pick what to download from [{"name": path, "length": bytes}, ...].
-
-    Returns (videos, subtitles) as lists of indexes, or raises BadLink. Everything else in the
-    torrent is never requested from peers.
-    """
-    def ext(i):
-        return os.path.splitext(files[i]["name"])[1].lower()
-
-    everything = range(len(files))
-    videos = [i for i in everything if ext(i) in VIDEO and files[i]["length"] > 0]
-    if not videos:
-        if any(ext(i) in ARCHIVES for i in everything):
-            raise BadLink("This torrent only holds archives, which are not unpacked here.")
-        raise BadLink("There is no video file in this torrent.")
-    largest = max(files[i]["length"] for i in videos)
-    videos = [i for i in videos if files[i]["length"] > largest / 100
-              and not (EXTRAS.search(files[i]["name"].replace("_", " ")) and files[i]["length"] < largest / 3)]
-    best = {}
-    for i in videos:             # of several copies, the largest is the sharpest
-        same = COPY.sub("", os.path.splitext(files[i]["name"])[0]).lower()
-        if same not in best or files[i]["length"] > files[best[same]]["length"]:
-            best[same] = i
-    videos = sorted(best.values(), key=lambda i: _natural(files[i]["name"]))
-    if len(videos) > MAX_VIDEOS:
-        raise BadLink(f"This torrent holds {len(videos)} videos. The limit is {MAX_VIDEOS}.")
-    subtitles = [i for i in everything if ext(i) in SUBTITLES and files[i]["length"] < 8 << 20]
-    return videos, subtitles[:200]
-
-
-def subtitles_for(video, subtitles, videos):
-    """Which subtitle paths belong to a video: same name, or all of them if it is alone."""
-    if len(videos) == 1:
-        return subtitles[:40]
-    stem = os.path.splitext(os.path.basename(video))[0].lower()
-    return [s for s in subtitles
-            if os.path.basename(s).lower().startswith(stem) or f"/{stem}/" in s.lower()][:24]
-
-
-def _natural(name):
-    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", name.lower())]

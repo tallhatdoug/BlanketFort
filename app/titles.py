@@ -164,11 +164,24 @@ def _finish(title):
     return title[:200].strip() or "Untitled"
 
 
+def name_of(torrent):
+    """The film or show itself, without a year, a season or "Complete Series"."""
+    title, before = title_from(torrent), None
+    while title != before:
+        title, before = re.sub(r"[ (]+(?:S\d\d(?:-S\d\d)?|\d{4}|\d{1,3}-\d{1,3}|the|complete|full|series|collection)[)]?\Z", "",
+                               title, flags=re.I) or title, title
+    return title
+
+
+def plain(title):
+    return re.sub(r"\W+", " ", title).casefold().strip()
+
+
 def titles_for(torrent, files):
     """Titles for the videos in one torrent, where names can help each other out.
 
     A lone film often has a cryptic file name in a well-named folder. An episode file is often
-    just a number, with the show's name on the folder.
+    just a number, with the show's name on the folder, and the season on the one inside it.
     """
     folder = title_from(torrent)
     titles = [title_from(name) for name in files]
@@ -176,16 +189,33 @@ def titles_for(torrent, files):
         def worth(title):
             return (not _NEVER_TITLES.match(title), bool(re.search(r"\(\d{4}\)|S\d\dE\d\d", title)), " " in title)
         return [max(folder, titles[0], key=worth)]
-    show = re.sub(r" (?:S\d\d(?:-S\d\d)?|\(\d{4}\)|[Cc]omplete|[Ss]eries|[Cc]ollection)\Z", "", folder)
+    show = name_of(torrent)
     for i, title in enumerate(titles):
+        number = re.match(r"(?:E|Episode )?(\d{1,3})(?:[ .-]+(?=\D)|\Z)(?!.*\(\d{4}\))", title)
+        season = re.search(r"(?i)/(?:[^/]*\W)?(?:season|series|s)[ ._-]*(\d{1,2})\b[^/]*/[^/]*\Z", str(files[i]).replace("_", " "))
+        if number and season:
+            title = f"S{int(season[1]):02d}E{int(number[1]):02d} {title[number.end():]}".strip()
         if re.match(r"(?:S\d\d)?E?\d{1,3}\b(?!.*\(\d{4}\))", title) or _NEVER_TITLES.match(title):
             titles[i] = f"{show} {title}"[:200]
-    seen = {}
-    for title in titles:
-        seen[title] = seen.get(title, 0) + 1
-    numbers = {}
+    same = {}
     for i, title in enumerate(titles):
-        if seen[title] > 1:
-            numbers[title] = numbers.get(title, 0) + 1
-            titles[i] = f"{title}, part {numbers[title]}"
+        same.setdefault(title, []).append(i)
+    for title, group in same.items():
+        if len(group) > 1:
+            for i, difference in zip(group, _differences([files[i] for i in group])):
+                titles[i] = f"{title}, {difference}"[:200]
     return titles
+
+
+def _differences(names):
+    """What tells files with the same title apart: "Extended Cut", or else "part 2"."""
+    words = [re.split(r"[\s._]+", os.path.splitext(os.path.basename(str(name)))[0]) for name in names]
+    while all(words) and len({w[0].lower() for w in words}) == 1:
+        words = [w[1:] for w in words]
+    while all(words) and len({w[-1].lower() for w in words}) == 1:
+        words = [w[:-1] for w in words]
+    said = [" ".join(w)[:40].strip(" -[]()") for w in words]
+    if len({s.lower() for s in said}) < len(said) or not all(
+            re.search(r"[^\W\d_]{3}", re.sub(r"(?i)\b(?:part|disc|disk)\b", "", s)) for s in said):
+        return [f"part {number}" for number in range(1, len(names) + 1)]
+    return said

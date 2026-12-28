@@ -9,6 +9,7 @@ import time
 
 from . import scgi, vpn
 from .config import CONF, RUN, STATE
+from .disk import size
 
 HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -32,10 +33,6 @@ def api(method, path, payload=None, **options):
     if status >= 400:
         sys.exit(data.get("error") or f"The web app answered {status}.")
     return data
-
-
-def size(n):
-    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
 
 
 def runtime(seconds):
@@ -64,7 +61,8 @@ def news(queue):
     for t in queue["torrents"]:
         percent = 100 * t["done"] // t["size"] if t["size"] else 0
         words = {"queued": "waiting for a free slot", "finding": f"looking for peers ({t['peers']} so far)",
-                 "downloading": f"{percent}%, {size(t['rate'])}/s, {t['peers']} peers",
+                 "choosing": f"holds {t['videos']} videos. Choose with: sudo fort choose {t['id'][:6]}",
+                 "starting": "starting", "downloading": f"{percent}%, {size(t['rate'])}/s, {t['peers']} peers",
                  "failed": f"failed: {t['error']}"}.get(t["state"])
         if words:
             lines.append((t["id"][:6], t["name"], words))
@@ -76,6 +74,55 @@ def news(queue):
     return lines
 
 
+def ranges(numbers):
+    """[1, 2, 3, 7] as "1-3,7"."""
+    runs = []
+    for number in numbers:
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
+def numbers_in(text, most):
+    """The other way round. "all" is everything."""
+    if text.strip().lower() == "all":
+        return list(range(1, most + 1))
+    found = set()
+    for part in text.replace(" ", "").split(","):
+        first, last = (re.fullmatch(r"(\d{1,4})(?:-(\d{1,4}))?", part) or sys.exit(
+            f"\"{part}\" is not a number from the list. For example: 1-3,7")).groups()
+        ends = sorted((int(first), int(last or first)))
+        found.update(range(ends[0], ends[1] + 1))
+    if not all(1 <= n <= most for n in found):
+        sys.exit(f"The list goes from 1 to {most}.")
+    return sorted(found)
+
+
+def choose(torrent, which=""):
+    """Answer for a torrent with more than one video in it. Without anyone to ask, take the films
+    or episodes and leave the extras."""
+    files = api("GET", f"/api/torrents/{torrent}/files")["files"]
+    usual = [n for n, file in enumerate(files, 1) if not file["extra"]]
+    if not which and sys.stdin.isatty():
+        group = None
+        for number, file in enumerate(files, 1):
+            if file["group"] != group:
+                group = file["group"]
+                print(f"\n{group}" if group else "")
+            print(f"{number:5}  {size(file['size']):>8}  {file['label']}")
+        which = input(f"\nWhich ones? For example 1-3,7 or all [{ranges(usual)}]: ")
+    numbers = numbers_in(which, len(files)) if which.strip() else usual
+    api("POST", f"/api/torrents/{torrent}/pick", {"files": [files[n - 1]["n"] for n in numbers]})
+    print(f"Getting {len(numbers)} of {len(files)}, {size(sum(files[n - 1]['size'] for n in numbers))}.")
+
+
+def do_choose(options):
+    waiting = [t for t in api("GET", "/api/queue")["torrents"] if t["state"] == "choosing"]
+    choose(pick(waiting, options.download, "waiting download")["id"], ",".join(options.numbers))
+
+
 def do_add(options):
     if os.path.isfile(options.link):
         with open(options.link, "rb") as handle:
@@ -84,6 +131,7 @@ def do_add(options):
         added = api("POST", "/api/torrents", {"link": options.link})
     print(f"Added {added['name']} ({added['id'][:6]}).")
     if not options.wait:
+        print(f"If it holds more than one video, it waits for you: sudo fort choose {added['id'][:6]}")
         return
     seen, wide = set(), 0
     while True:
@@ -96,6 +144,14 @@ def do_add(options):
                 sys.exit(f"\n{row['error']}")
         if not mine:
             break
+        if mine[0]["state"] == "choosing":
+            print("\r" + " ".ljust(wide) + "\r", end="")
+            if mine[0]["error"]:
+                print(mine[0]["error"])
+                if not sys.stdin.isatty():
+                    sys.exit(1)
+            choose(added["id"])
+            continue
         line = "; ".join(f"{name}: {words}" for _, name, words in news({"torrents": mine, "media": parts}))
         print("\r" + line.ljust(wide), end="", flush=True)
         wide = len(line)
@@ -240,6 +296,9 @@ def main():
     action("status", do_status, "is everything running?")
     action("add", do_add, "add a magnet link, .torrent address or .torrent file",
            (["link"], {}), (["--wait"], {"action": "store_true", "help": "stay until it is ready to watch"}))
+    action("choose", do_choose, "say which videos to get, when a torrent holds more than one",
+           (["download"], {"help": "short code or part of the name"}),
+           (["numbers"], {"nargs": "*", "help": "for example 1-3,7 or all. Left out, it shows the list and asks"}))
     action("list", do_list, "downloads in progress and films in the library")
     action("rename", do_rename, "change a film's title", film, (["title"], {}))
     action("remove", do_remove, "delete a film, or stop a download", film)

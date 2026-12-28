@@ -9,7 +9,7 @@ ListenStream=/run/blanketfort/mediabox.sock
 SocketUser=blanketfort-worker
 SocketMode=0600
 Accept=yes
-MaxConnections=2
+MaxConnections=4
 
 [Install]
 WantedBy=blanketfort.target

@@ -229,44 +229,59 @@ class Downloads:
 
 
 class Conversions:
-    """One film at a time, each in a fresh sandbox."""
+    """Makes films playable, each in a fresh sandbox.
 
-    def __init__(self):
-        self.start_over()
+    Two of these run side by side. Converting a picture keeps every core busy for a long time, so
+    the first takes one film after another. The quick one only takes films whose picture can stay
+    as it is. Those need seconds or minutes, and this way never wait behind a long conversion.
+    """
 
-    def start_over(self):
-        """Connect, and put anything that was interrupted back in line."""
-        self.db = connect()
-        self.db.execute("UPDATE media SET state = 'waiting', progress = 0 WHERE state = 'converting'")
-        for name in os.listdir(WORK):
-            shutil.rmtree(os.path.join(WORK, name), ignore_errors=True)
+    def __init__(self, quick=False):
+        self.quick, self.db, self.current = quick, connect(), None
 
     def run_forever(self):
         while True:
             try:
-                row = self.db.execute(
-                    "SELECT id::text, source, source_subs FROM media WHERE state = 'waiting' "
-                    "AND NOT remove ORDER BY added_at, position LIMIT 1").fetchone()
+                if self.current:            # the database went away in the middle of this one
+                    self.put_back("id = %s", self.current)
+                    self.current = None
+                row = self.next()
                 if row:
+                    self.current = row["id"]
                     self.convert(row)
+                    self.current = None
                     continue
             except psycopg.OperationalError:
                 log("reconnecting to the database")
                 time.sleep(5)
-                self.start_over()
+                self.db = connect()
             except Exception:
                 traceback.print_exc()
                 time.sleep(5)
             time.sleep(1)
 
+    def put_back(self, which="true", *values):
+        """What was interrupted goes back in line."""
+        for row in self.db.execute("UPDATE media SET state = 'waiting', progress = 0 WHERE state = 'converting' "
+                                   f"AND {which} RETURNING id::text", values).fetchall():
+            shutil.rmtree(os.path.join(WORK, row["id"]), ignore_errors=True)
+
+    def next(self):
+        return self.db.execute(
+            "UPDATE media SET state = 'converting', began_at = now() WHERE id = ("
+            "SELECT id FROM media WHERE state = 'waiting' AND NOT remove AND NOT (slow AND %s) "
+            "ORDER BY added_at, position LIMIT 1 FOR UPDATE SKIP LOCKED) "
+            "RETURNING id::text, source, source_subs", (self.quick,)).fetchone()
+
     def convert(self, media):
-        self.db.execute("UPDATE media SET state = 'converting' WHERE id = %s", (media["id"],))
-        log("media", media["id"], "converting")
         try:
             result = self.in_sandbox(media)
         except (OSError, ValueError, KeyError, TypeError):
             traceback.print_exc()
             result = {"failed": "The converter stopped unexpectedly. Remove this and add it again."}
+        if "later" in result:
+            self.db.execute("UPDATE media SET state = 'waiting', slow = true WHERE id = %s", (media["id"],))
+            return
         if "failed" not in result:
             try:
                 self.publish(media["id"], result)
@@ -283,7 +298,7 @@ class Conversions:
     def in_sandbox(self, media):
         pages = [subtitles.describe("", os.path.splitext(os.path.basename(path))[0])[0]
                  for path in media["source_subs"]]
-        job = {"source": media["source"], "out": media["id"],
+        job = {"source": media["source"], "out": media["id"], "only_quick": self.quick,
                "subs": [{"path": path, "page": subtitles.CODE_PAGES.get(code, "cp1252")}
                         for path, code in zip(media["source_subs"], pages)],
                "settings": {"max_height": int(CONF["MAX_HEIGHT"]),
@@ -298,6 +313,8 @@ class Conversions:
                 message = json.loads(line)
                 if "done" in message:
                     result = message["done"]
+                elif "later" in message:
+                    result = message
                 elif "failed" in message:
                     result = {"failed": message["failed"]}
                 elif time.monotonic() - told > 1:
@@ -330,7 +347,6 @@ class Conversions:
             (float(result["duration"]), int(result["width"]), int(result["height"]), size,
              Jsonb(subs), method, media_id))
 
-
     def vet_subtitles(self, folder, tracks, length):
         """Write each subtitle file again from its bare words, or drop it. See subtitles.py."""
         kept = []
@@ -349,7 +365,7 @@ class Conversions:
 
 
 def or_exit(function):
-    """If either loop dies, stop the whole process so systemd starts a clean one."""
+    """If one loop dies, stop the whole process so systemd starts a clean one."""
     try:
         function()
     except BaseException:
@@ -358,7 +374,11 @@ def or_exit(function):
 
 
 def main():
-    downloads, conversions = Downloads(), Conversions()
-    threading.Thread(target=or_exit, args=(conversions.run_forever,), daemon=True).start()
+    downloads, lanes = Downloads(), [Conversions(), Conversions(quick=True)]
+    lanes[0].put_back()
+    for name in os.listdir(WORK):
+        shutil.rmtree(os.path.join(WORK, name), ignore_errors=True)
+    for lane in lanes:
+        threading.Thread(target=or_exit, args=(lane.run_forever,), daemon=True).start()
     log("worker ready")
     or_exit(downloads.run_forever)

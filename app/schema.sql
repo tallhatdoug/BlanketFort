@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS media (
     position    integer NOT NULL DEFAULT 0,
     state       text NOT NULL DEFAULT 'waiting'
                 CHECK (state IN ('waiting', 'converting', 'ready', 'failed')),
+    slow        boolean NOT NULL DEFAULT false,     -- its picture turned out to need converting
+    began_at    timestamptz,
     progress    real NOT NULL DEFAULT 0,
     error       text,
     method      text,
@@ -94,14 +96,9 @@ CREATE TABLE IF NOT EXISTS chat (
 );
 CREATE INDEX IF NOT EXISTS chat_by_room ON chat (room_id, id);
 
--- Upgrading from the first version, where moderators had a link of their own.
-ALTER TABLE rooms DROP COLUMN IF EXISTS mod_code;
-DO $$ BEGIN
-    IF EXISTS (SELECT 1 FROM information_schema.columns
-               WHERE table_name = 'rooms' AND column_name = 'view_code') THEN
-        ALTER TABLE rooms RENAME COLUMN view_code TO code;
-    END IF;
-END $$;
+-- Columns that came later, for a server that was set up before them.
+ALTER TABLE media ADD COLUMN IF NOT EXISTS slow boolean NOT NULL DEFAULT false;
+ALTER TABLE media ADD COLUMN IF NOT EXISTS began_at timestamptz;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, "blanketfort-web", "blanketfort-worker";
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
@@ -118,7 +115,7 @@ GRANT SELECT, DELETE ON torrents, media TO "blanketfort-worker";
 GRANT UPDATE (name, hash, state, error, size_bytes, done_bytes, rate, peers, started_at)
     ON torrents TO "blanketfort-worker";
 GRANT INSERT (torrent_id, title, source, source_subs, position) ON media TO "blanketfort-worker";
-GRANT UPDATE (state, progress, error, method, duration, width, height, size_bytes, subs)
+GRANT UPDATE (state, slow, began_at, progress, error, method, duration, width, height, size_bytes, subs)
     ON media TO "blanketfort-worker";
 
 COMMIT;

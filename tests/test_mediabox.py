@@ -35,8 +35,9 @@ class Mediabox(unittest.TestCase):
         with open(self.path(name), "wb") as handle:
             handle.write(data if isinstance(data, bytes) else data.encode())
 
-    def run_box(self, source, subs=(), **settings):
+    def run_box(self, source, subs=(), only_quick=False, **settings):
         job = {"source": source, "subs": [{"path": path, "page": page} for path, page in subs], "out": JOB,
+               "only_quick": only_quick,
                "settings": {"max_height": 1080, "max_copy_mbps": 20, "always_reencode": False,
                             "audio_lang": "", **settings}}
         done = subprocess.run(
@@ -45,7 +46,7 @@ class Mediabox(unittest.TestCase):
             env={**os.environ, "BLANKETFORT_INCOMING": self.incoming, "BLANKETFORT_WORK": self.work})
         self.log = done.stderr
         last = json.loads(done.stdout.strip().splitlines()[-1])
-        return last.get("done") or last["failed"]
+        return last.get("done") or last.get("failed") or last
 
     def streams(self):
         shown = subprocess.run(
@@ -103,6 +104,26 @@ class Mediabox(unittest.TestCase):
         self.make("f.mp4", *PICTURE, *SOUND, *H264, "-c:a", "aac")
         result = self.run_box("f.mp4", always_reencode=True, max_height=240)
         self.assertEqual((result["method"], result["height"]), ("converted", 240), self.log)
+
+    def test_the_picture_fits_the_frame_and_is_never_enlarged(self):
+        for size, limit, expected in (("1280x536", 360, (640, 268)), ("640x480", 360, (480, 360)),
+                                      ("360x640", 360, (202, 360)), ("852x480", 1080, (852, 480))):
+            for name, curve in (("sdr", []), ("hdr", ["-x265-params", "log-level=none:transfer=smpte2084", "-pix_fmt", "yuv420p10le"])):
+                with self.subTest(size=size, kind=name):
+                    self.make("s.mkv", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=24:duration=2", "-c:v", "libx265",
+                              "-preset", "ultrafast", *(curve or ["-x265-params", "log-level=none"]))
+                    result = self.run_box("s.mkv", max_height=limit)
+                    self.assertEqual((result["width"], result["height"]), expected, self.log)
+                    wide, high = (int(n) for n in size.split("x"))
+                    shown = self.streams()["streams"][0].get("display_aspect_ratio", "0:1").split(":")
+                    self.assertAlmostEqual(int(shown[0]) / int(shown[1]), wide / high, 2)
+
+    def test_the_quick_lane_leaves_long_work_for_later(self):
+        self.make("q.mkv", *PICTURE, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none")
+        self.assertEqual(self.run_box("q.mkv", only_quick=True), {"later": True}, self.log)
+        self.assertEqual(os.listdir(self.work), [])
+        self.make("p.mkv", *PICTURE, *SOUND, *H264, "-c:a", "ac3")
+        self.assertEqual(self.run_box("p.mkv", only_quick=True)["method"], "copied", self.log)
 
     def test_language_choice_skips_commentary(self):
         self.make("g.mkv", *PICTURE, *SOUND, "-f", "lavfi", "-i", "anullsrc=d=8", *SOUND,

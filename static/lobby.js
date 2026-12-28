@@ -144,11 +144,14 @@ function updateArriving(node, item) {
 
 const people = (n) => (n === 1 ? "1 person" : n + " people");
 
-function minutesLeft(torrent) {
-  if (!torrent.rate) return "";
-  const minutes = (torrent.size - torrent.done) / torrent.rate / 60;
-  return minutes < 1 ? ", under a minute left" : ", about " + Math.round(minutes) + " min left";
+function left(seconds) {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 1) return ", under a minute left";
+  return ", about " + (minutes < 90 ? minutes + " min left" : (minutes / 60).toFixed(1) + " hours left");
 }
+const downloadLeft = (t) => (t.rate ? left((t.size - t.done) / t.rate) : "");
+// The first moments say little about the rest, so there is no guess until some of it is done.
+const convertLeft = (m) => (m.progress > 0.01 && m.seconds > 10 ? left(m.seconds / m.progress - m.seconds) : "");
 
 // One list of things on their way, whatever stage each has reached.
 function arrivals(queue) {
@@ -163,7 +166,7 @@ function arrivals(queue) {
     } else if (t.state === "downloading") {
       row.done = t.size ? t.done / t.size : 0;
       row.news = Math.floor(row.done * 100) + "%, " + bytes(t.rate) + "/s from " +
-        people(t.peers) + minutesLeft(t);
+        people(t.peers) + downloadLeft(t);
     } else if (t.state === "failed") row.news = t.error;
     else continue;              // converting: its films are listed instead
     items.push(row);
@@ -173,7 +176,8 @@ function arrivals(queue) {
       failed: m.state === "failed", remove: "/api/media/" + m.id + "/remove",
       news: m.state === "failed" ? m.error
         : m.state === "waiting" ? "Downloaded and checked. Next in line to be made playable"
-        : m.progress >= 1 ? "Finishing" : "Making it playable, " + Math.floor(m.progress * 100) + "%" });
+        : m.progress >= 1 ? "Finishing"
+        : "Making it playable, " + Math.floor(m.progress * 100) + "%" + convertLeft(m) });
   }
   return items;
 }

@@ -8,6 +8,7 @@ writes a new MP4, subtitles and a poster. Nothing from the original container is
 It reads one JSON line on stdin and answers with JSON lines on stdout:
     {"source": "...", "subs": [{"path": "...", "page": "cp1251"}], "out": "<id>", "settings": {...}}
     {"progress": 0.42}  ...  {"done": {...}}  or  {"failed": "why"}
+With "only_quick", a film whose picture has to be converted is answered with {"later": true}.
 
 This file imports nothing from the rest of the app on purpose.
 """
@@ -102,18 +103,21 @@ def make_plan(info, settings):
         audio.get("codec_name") == "aac" and audio.get("profile") in ("LC", None)
         and number(audio.get("channels")) <= 2)
 
-    limit = settings.get("max_height", 1080)
+    size = fit(settings.get("max_height", 1080))
     filters = []
     if not keep_video:
         if interlaced:
             filters.append("bwdif=mode=send_frame")
         curve = video.get("color_transfer")
         if curve in ("smpte2084", "arib-std-b67"):     # high dynamic range, to ordinary range
-            # Files often name the curve and leave out the rest, which is always the same.
+            # Files often name the curve and leave out the rest, which is always the same. The
+            # picture is made smaller first, because everything after that is slow, and 4K has
+            # four times the pixels.
             filters += [f"setparams=color_primaries=bt2020:color_trc={curve}:colorspace=bt2020nc:range=tv",
-                        "zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
+                        f"zscale={size}:t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
                         "tonemap=hable:desat=0", "zscale=t=bt709:m=bt709:r=tv"]
-        filters.append(f"scale=-2:'min({limit},trunc(ih/2)*2)'")
+        else:
+            filters.append(f"scale={size}")
         filters.append("format=yuv420p")
     subtitles = [s for s in streams if s.get("codec_type") == "subtitle"
                  and s.get("codec_name") in TEXT_SUBTITLES][:40]
@@ -121,6 +125,16 @@ def make_plan(info, settings):
             "video": video["index"], "keep_video": keep_video,
             "audio": audio["index"] if audio else None, "keep_audio": keep_audio,
             "subtitles": subtitles}
+
+
+def fit(limit):
+    """The size to scale to: inside a 16:9 frame of this height, never larger, in even numbers.
+
+    Height alone is not enough. Most films are wider than 16:9, and would keep up to 1.8 times
+    the pixels, with all the work and data that costs.
+    """
+    by = f"min(1,min({limit * 16 / 9:.0f}/iw,{limit}/ih))"
+    return f"w='trunc(iw*{by}/2+0.01)*2':h='trunc(ih*{by}/2+0.01)*2'"
 
 
 def choose_audio(tracks, language):
@@ -248,11 +262,14 @@ def inside(root, relative):
 def work(job):
     if not re.fullmatch(r"[0-9a-f-]{36}", job["out"]):
         raise Problem("Bad job.")
+    source = inside(INCOMING, job["source"])
+    plan = make_plan(probe(source), job["settings"])
+    if job.get("only_quick") and not plan["keep_video"]:
+        return None
     folder = os.path.join(WORK, job["out"])
     shutil.rmtree(folder, ignore_errors=True)
     os.mkdir(folder)
-    source, target = inside(INCOMING, job["source"]), os.path.join(folder, "video.mp4")
-    plan = make_plan(probe(source), job["settings"])
+    target = os.path.join(folder, "video.mp4")
     convert(source, target, plan)
     say({"progress": 1})
     result = check_result(target, plan)
@@ -279,7 +296,8 @@ def main():
     if not line:                      # the worker hung up before asking for anything
         return
     try:
-        say({"done": work(json.loads(line))})
+        done = work(json.loads(line))
+        say({"done": done} if done else {"later": True})
     except Problem as problem:
         say({"failed": str(problem)})
     except BrokenPipeError:

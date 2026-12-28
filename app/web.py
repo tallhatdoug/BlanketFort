@@ -389,7 +389,8 @@ async def queue(app, req, who):
     return {
         "torrents": torrents,
         "media": await app.all(
-            "SELECT id, torrent_id AS torrent, title, state, progress, error FROM media "
+            "SELECT id, torrent_id AS torrent, title, state, progress, error, "
+            "extract(epoch FROM now() - began_at)::int AS seconds FROM media "
             "WHERE state <> 'ready' AND NOT remove ORDER BY added_at, position"),
         "disk": {"free": disk.f_bavail * disk.f_frsize, "total": disk.f_blocks * disk.f_frsize},
         "vpn": vpn, "mode": CONF["MODE"]}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew the Blanketfort certificate when it is due
+PartOf=blanketfort.target
+
+[Timer]
+OnBootSec=3min
+OnCalendar=*-*-* 03,15:20
+RandomizedDelaySec=1h
+Persistent=yes
+
+[Install]
+WantedBy=blanketfort.target

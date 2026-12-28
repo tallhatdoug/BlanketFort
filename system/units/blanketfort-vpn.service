@@ -1,0 +1,31 @@
+# Builds the VPN's network namespace and keeps the tunnel alive. It has to run in the
+# server's own mount namespace, or the network namespace it makes would be invisible to the
+# torrent client. So it is kept small and limited by capabilities instead.
+[Unit]
+Description=Blanketfort VPN tunnel
+ConditionPathExists=/srv/blanketfort/vpn/tunnel.json
+Wants=network-online.target
+After=network-online.target
+Before=blanketfort-torrent.service
+# The torrent client stops whenever this does. This brings it back afterwards.
+Upholds=blanketfort-torrent.service
+PartOf=blanketfort.target
+
+[Service]
+Type=notify
+ExecStart=/opt/blanketfort/blanketfort _vpn
+Restart=always
+RestartSec=5
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount setns unshare
+MemoryMax=200M
+
+[Install]
+WantedBy=blanketfort.target

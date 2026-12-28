@@ -1,0 +1,40 @@
+[Unit]
+Description=Blanketfort certificate check
+ConditionPathExists=/srv/blanketfort/library
+Wants=network-online.target
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+User=blanketfort-tls
+ExecCondition=/opt/blanketfort/blanketfort _tls --due
+ExecStart=/opt/blanketfort/blanketfort _tls
+# The leading + runs this one line as root.
+ExecStartPost=+/usr/bin/systemctl reload nginx.service
+UMask=0022
+TimeoutStartSec=10min
+
+ProtectSystem=strict
+ReadWritePaths=/srv/blanketfort/tls /run/blanketfort/acme
+InaccessiblePaths=/srv/blanketfort/pg /srv/blanketfort/torrent /srv/blanketfort/incoming /srv/blanketfort/work /srv/blanketfort/library -/srv/blanketfort/vpn -/run/postgresql
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM

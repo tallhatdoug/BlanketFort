@@ -1,0 +1,49 @@
+# The web app. It answers nginx and talks to Postgres, both through Unix sockets,
+# and has no network of its own: if someone takes it over, there is nowhere to connect to.
+[Unit]
+Description=Blanketfort web app
+ConditionPathExists=/srv/blanketfort/library
+Requires=blanketfort-web.socket
+After=blanketfort-web.socket @POSTGRES@
+PartOf=blanketfort.target
+
+[Service]
+User=blanketfort-web
+ExecStart=/opt/blanketfort/blanketfort _web
+Restart=always
+RestartSec=2
+UMask=0077
+MemoryMax=500M
+TasksMax=64
+
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+InaccessiblePaths=/srv/blanketfort/pg /srv/blanketfort/tls /srv/blanketfort/torrent /srv/blanketfort/incoming /srv/blanketfort/work /srv/blanketfort/library -/srv/blanketfort/vpn
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=blanketfort.target

@@ -1,0 +1,53 @@
+# Moves each torrent from link to library. No network: it asks Transmission to download and
+# the sandbox to convert, through Unix sockets.
+[Unit]
+Description=Blanketfort worker
+ConditionPathExists=/srv/blanketfort/library
+Wants=blanketfort-torrent.service blanketfort-mediabox.socket
+After=blanketfort-torrent.service blanketfort-mediabox.socket @POSTGRES@
+PartOf=blanketfort.target
+
+[Service]
+User=blanketfort-worker
+ExecStart=/opt/blanketfort/blanketfort _worker
+Restart=always
+RestartSec=3
+UMask=0027
+MemoryMax=300M
+TasksMax=32
+
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+# One path, not three: each would become its own mount, and finished films could then no longer
+# be moved from work to library in a single step.
+ReadWritePaths=/srv/blanketfort
+InaccessiblePaths=/srv/blanketfort/pg /srv/blanketfort/tls /srv/blanketfort/torrent -/srv/blanketfort/vpn
+NoExecPaths=/srv
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=blanketfort.target

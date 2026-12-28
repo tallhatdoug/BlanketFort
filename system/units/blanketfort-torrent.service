@@ -1,0 +1,59 @@
+# Transmission, with its settings reset to ours on every start and its control interface on a
+# Unix socket only. No browser, and nothing else on this server, can reach it.
+# `fort vpn setup` adds a drop-in that moves it into the VPN's network namespace.
+[Unit]
+Description=Blanketfort torrent client
+ConditionPathExists=/srv/blanketfort/library
+After=network-online.target blanketfort-firewall.service
+Wants=network-online.target
+PartOf=blanketfort.target
+
+[Service]
+Type=exec
+User=blanketfort-torrent
+ExecStartPre=/usr/bin/install -m 600 /opt/blanketfort/system/transmission.json /srv/blanketfort/torrent/settings.json
+ExecStart=/usr/bin/transmission-daemon --foreground --config-dir /srv/blanketfort/torrent
+Restart=always
+RestartSec=3
+RuntimeDirectory=blanketfort-torrent
+RuntimeDirectoryMode=0750
+UMask=0027
+MemoryMax=1G
+TasksMax=64
+LimitNOFILE=8192
+# Debian ships an AppArmor profile that only lets Transmission use its own default folders. The
+# sandbox below is tighter, and knows where our folders are, so it takes the profile's place.
+AppArmorProfile=unconfined
+
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectSystem=strict
+ReadWritePaths=/srv/blanketfort/torrent /srv/blanketfort/incoming
+InaccessiblePaths=/srv/blanketfort/pg /srv/blanketfort/tls /srv/blanketfort/work /srv/blanketfort/library -/srv/blanketfort/vpn -/run/blanketfort/web.sock -/run/blanketfort/mediabox.sock -/run/postgresql
+NoExecPaths=/srv
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=blanketfort.target

@@ -1,0 +1,55 @@
+# Where untrusted files are opened. ffmpeg reads complicated formats written by strangers, so
+# it is the part most likely to be attacked. It gets an empty filesystem holding only programs,
+# a read-only view of downloads and one writable folder. No network, secrets or database.
+[Unit]
+Description=Blanketfort converter (one file)
+CollectMode=inactive-or-failed
+PartOf=blanketfort.target
+
+[Service]
+User=blanketfort-media
+ExecStart=/usr/bin/python3 -I /opt/blanketfort/app/mediabox.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=24h
+MemoryMax=75%
+TasksMax=512
+# Watching always wins over converting.
+Nice=10
+CPUWeight=20
+IOWeight=20
+
+# Start from nothing and add only what ffmpeg and Python need to run. (NoExecPaths=/ would
+# silently cancel the first line, so writable places are named one by one instead.)
+TemporaryFileSystem=/:ro
+BindReadOnlyPaths=/usr -/bin -/lib -/lib64 -/etc/ld.so.cache -/etc/alternatives
+BindReadOnlyPaths=/opt/blanketfort/app/mediabox.py /srv/blanketfort/incoming
+BindPaths=/srv/blanketfort/work
+NoExecPaths=/srv/blanketfort/incoming /srv/blanketfort/work -/tmp -/var/tmp
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+PrivateUsers=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM

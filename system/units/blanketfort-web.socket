@@ -1,0 +1,14 @@
+# Only nginx (and root, for the command line) can open this.
+[Unit]
+Description=Blanketfort web app socket
+ConditionPathExists=/srv/blanketfort/library
+PartOf=blanketfort.target
+
+[Socket]
+ListenStream=/run/blanketfort/web.sock
+SocketUser=root
+SocketGroup=www-data
+SocketMode=0660
+
+[Install]
+WantedBy=blanketfort.target

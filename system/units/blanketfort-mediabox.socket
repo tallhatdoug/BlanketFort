@@ -1,0 +1,15 @@
+# Each connection starts a new, empty sandbox (blanketfort-mediabox@.service) for one file.
+[Unit]
+Description=Blanketfort converter socket
+ConditionPathExists=/srv/blanketfort/library
+PartOf=blanketfort.target
+
+[Socket]
+ListenStream=/run/blanketfort/mediabox.sock
+SocketUser=blanketfort-worker
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=blanketfort.target

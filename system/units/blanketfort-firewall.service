@@ -1,0 +1,17 @@
+[Unit]
+Description=Blanketfort firewall
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+After=systemd-modules-load.service local-fs.target
+ConditionPathExists=/etc/blanketfort/firewall.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/blanketfort/firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/blanketfort/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet blanketfort
+
+[Install]
+WantedBy=multi-user.target

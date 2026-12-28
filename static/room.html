@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+<title>Blanketfort</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/room.js"></script>
+</head>
+<body>
+<header class="frame" id="frame"><a class="name" href="/">Blanketfort</a></header>
+<main class="door" id="door">
+  <h1 class="letters" id="welcome">One moment</h1>
+  <form class="field" id="join" hidden>
+    <div id="who">
+      <label for="name">Your name, as others in the room will see it</label>
+      <input type="text" id="name" maxlength="24" autocomplete="nickname">
+    </div>
+    <button class="do" type="submit">Join room</button>
+  </form>
+  <p class="wrong" id="wrong" role="alert"></p>
+</main>
+
+<div class="hall" id="hall" hidden>
+  <section class="stage" id="stage">
+    <video id="video" playsinline preload="auto"></video>
+    <div class="notice" id="notice" role="status"></div>
+    <div class="desk" id="desk">
+      <input class="seek film" id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position in the film" disabled>
+      <div class="keys">
+        <button class="do play film control" id="play" type="button">Play</button>
+        <button class="also film control" id="back" type="button" aria-label="Back 10 seconds">−10 s</button>
+        <button class="also film control" id="ahead" type="button" aria-label="Ahead 10 seconds">+10 s</button>
+        <span class="clock film" id="clock"></span>
+        <select class="film" id="subs" aria-label="Subtitles"></select>
+        <span class="sound film">
+          <button class="mute" id="mute" type="button" aria-label="Mute" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M3 9v6h4l6 5V4L7 9z"/><path class="on" d="M16 8c2 2 2 6 0 8M18.5 5.5c3.5 3.5 3.5 9.5 0 13"/><path class="off" d="M16.5 9l5.5 6M22 9l-5.5 6"/></svg>
+          </button>
+          <input class="volume" id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        </span>
+        <button class="also" id="fold" type="button">Hide chat</button>
+        <button class="also" id="full" type="button">Full screen</button>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side" id="side">
+    <div class="top">
+      <h1 id="showing"></h1>
+      <button class="also control" id="invite" type="button">Copy invite link</button>
+    </div>
+    <nav class="tabs">
+      <button type="button" id="chatTab">Chat</button>
+      <button type="button" id="filmsTab" hidden>Films</button>
+      <button type="button" id="peopleTab">People</button>
+    </nav>
+    <p class="wrong" id="trouble" role="alert" hidden></p>
+    <section class="panel talk" id="chatPanel">
+      <ol class="lines" id="lines" role="log"></ol>
+      <button class="newer" id="newer" type="button" hidden>Newer messages</button>
+      <form id="say">
+        <input type="text" id="words" maxlength="300" autocomplete="off" enterkeyhint="send" placeholder="Say something" aria-label="Message">
+        <button class="do" type="submit">Send</button>
+      </form>
+      <p class="wrong" id="unsent" role="alert" hidden></p>
+    </section>
+    <section class="panel" id="filmsPanel" hidden>
+      <div class="ballot" id="ballot"></div>
+    </section>
+    <section class="panel people-here" id="peoplePanel" hidden>
+      <ul id="people"></ul>
+      <div class="closing" id="closing"></div>
+    </section>
+  </aside>
+</div>
+</body>
+</html>

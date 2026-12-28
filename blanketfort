@@ -1,0 +1,15 @@
+#!/usr/bin/python3 -I
+"""Start of everything: the command line, and (for systemd) the web app, worker, VPN and TLS."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+SERVICES = {"_web": "web", "_worker": "worker", "_vpn": "vpn", "_tls": "tls",
+            "_refresh": "refresh"}
+
+if __name__ == "__main__":
+    from importlib import import_module
+    name = SERVICES.get(sys.argv[1] if len(sys.argv) > 1 else "", "cli")
+    import_module(f"app.{name}").main()

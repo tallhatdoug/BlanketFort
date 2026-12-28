@@ -38,6 +38,10 @@ export function createPicker(files, send) {
       el("label", {}, box, el("b.what", {}, name || (names.length === 1 ? "All" : "Videos")), count),
       files.length > FOLD_FROM && names.length > 1 && fold), list) };
   });
+  const tick = (wanted) => () => { for (const row of rows) row.box.checked = wanted; update(); };
+  const quick = groups.length > 2 && el("div", {},
+    el("button.also", { type: "button", onclick: tick(true) }, "All"),
+    el("button.also", { type: "button", onclick: tick(false) }, "None"));
   const go = el("button.do", { type: "submit" });
   const trouble = el("p", { role: "status" });
 
@@ -61,6 +65,6 @@ export function createPicker(files, send) {
   const node = el("form.picker", { onsubmit: (event) => {
     event.preventDefault();
     send(rows.filter((row) => row.box.checked).map((row) => row.file.n));
-  } }, ...groups.map((group) => group.node), el("div.total", {}, go, trouble));
+  } }, quick, ...groups.map((group) => group.node), el("div.total", {}, go, trouble));
   return { node, fits(bytesLeft) { room = bytesLeft; update(); } };
 }

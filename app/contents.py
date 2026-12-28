@@ -11,7 +11,6 @@ from . import titles
 SUBTITLES = {".srt", ".vtt", ".ass", ".ssa"}
 ARCHIVES = {".rar", ".zip", ".7z", ".tar", ".gz", ".iso"}
 MAX_OFFERED = 1000
-MAX_PICKED = 200
 
 # A few seconds of the film, or an advert for a site. Never offered.
 _JUNK = re.compile(r"(?i)(?:^|/)[^/]*\bsamples?\b[^/]*/|\b(?:samples?|rarbg|etrg)\b[^/]*$"

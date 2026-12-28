@@ -152,7 +152,11 @@ def do_add(options):
                     sys.exit(1)
             choose(added["id"])
             continue
-        line = "; ".join(f"{name}: {words}" for _, name, words in news({"torrents": mine, "media": parts}))
+        waiting = [m for m in parts if m["state"] == "waiting"]
+        line = "; ".join(f"{name}: {words}" for _, name, words in news(
+            {"torrents": mine, "media": [m for m in parts if m not in waiting] or waiting[:1]}))
+        if len(waiting) > 1:
+            line += f"; {len(waiting)} more waiting"
         print("\r" + line.ljust(wide), end="", flush=True)
         wide = len(line)
         time.sleep(1)

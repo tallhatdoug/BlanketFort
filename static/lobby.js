@@ -129,8 +129,9 @@ function rename(film, button) {
 function arrivingRow(item) {
   return el("li.rail.arriving" + (item.failed ? ".failed" : ""), {},
     el("div.line", {}, el("span.letters", {})),
-    el("div.news", {}, el("span", {}),
-      sure(el("button.also", { type: "button" }, item.failed ? "Dismiss" : "Stop"),
+    el("div.news", {}, el("span", {}), item.rest
+      ? el("button.also", { type: "button", onclick: () => { unfolded = true; redraw(); } }, "Show them")
+      : sure(el("button.also", { type: "button" }, item.failed ? "Dismiss" : "Stop"),
         item.failed ? "Dismiss it?" : "Stop and delete?",
         act(async () => { await api("POST", item.remove); await refresh(); }))),
     item.choosing && pickerFor(item.choosing));
@@ -197,7 +198,10 @@ function arrivals(queue) {
     else continue;              // converting: its films are listed instead
     items.push(row);
   }
-  for (const m of queue.media) {
+  const waiting = queue.media.filter((m) => m.state === "waiting");
+  if (!waiting.length) unfolded = false;
+  const folded = unfolded || waiting.length < 4 ? [] : waiting.slice(1);
+  for (const m of queue.media.filter((one) => folded.indexOf(one) < 0)) {
     items.push({ name: m.title, done: m.state === "failed" ? 0 : 1, converted: m.progress,
       failed: m.state === "failed", remove: "/api/media/" + m.id + "/remove",
       news: m.state === "failed" ? m.error
@@ -205,9 +209,14 @@ function arrivals(queue) {
         : m.progress >= 1 ? "Finishing"
         : "Making it playable, " + Math.floor(m.progress * 100) + "%" + convertLeft(m) });
   }
+  if (folded.length) {
+    items.push({ name: folded.length + " more", done: 1, converted: 0, failed: false, rest: true, remove: "rest",
+      news: "Downloaded and checked. They follow one by one" });
+  }
   return items;
 }
 
+let unfolded = false;            // whether everything that waits is shown, or only the next one
 let shown = { films: [], queue: null, rooms: [], sharing: null };
 const board = el("ul");
 const roomsArea = el("div");

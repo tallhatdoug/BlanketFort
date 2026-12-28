@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from . import auth, contents, disk, links, rooms, titles
+from . import auth, disk, links, rooms, titles
 from .config import CONF, RUN, STATE
 from .scgi import EventStream, Reject, Response, serve
 
@@ -430,8 +430,6 @@ async def pick_files(app, req, who, torrent):
     offered, picked = {video["n"] for video in await choices(app, torrent)}, req.json().get("files")
     if not isinstance(picked, list) or not picked or not all(type(n) is int and n in offered for n in picked):
         raise Reject(400, "Choose at least one video.")
-    if len(picked) > contents.MAX_PICKED:
-        raise Reject(400, f"Choose at most {contents.MAX_PICKED} at a time.")
     await app.run("UPDATE torrents SET picked = %s WHERE id = %s AND state = 'choosing'",
                   Jsonb(sorted(set(picked))), torrent)
 

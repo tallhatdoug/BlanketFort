@@ -37,7 +37,7 @@ class Publishing(unittest.TestCase):
         os.mkdir(worker.LIBRARY)
         self.maker = worker.Conversions.__new__(worker.Conversions)
         self.maker.db = Nothing()
-        self.result = {"subs": [], "method": "copied", "duration": 60.0, "width": 1920, "height": 1080}
+        self.result = {"subs": [], "quiet": [], "method": "copied", "duration": 60.0, "width": 1920, "height": 1080}
 
     def put(self, name, text="x"):
         with open(os.path.join(worker.WORK, "film", name), "w", encoding="utf-8") as handle:

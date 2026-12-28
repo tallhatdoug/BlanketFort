@@ -146,24 +146,25 @@ class App:
         if room_id in self.live:
             return self.live[room_id]
         row = await self.one(
-            "SELECT r.*, coalesce(m.duration, 0) AS duration FROM rooms r "
+            "SELECT r.*, coalesce(m.duration, 0) AS duration, coalesce(m.quiet, '[]') AS quiet FROM rooms r "
             "LEFT JOIN media m ON m.id = r.media_id WHERE r.id = %s", room_id)
         if not row:
             raise Reject(404, "That room has closed.")
         playback = rooms.Playback(row["media_id"] and str(row["media_id"]), row["duration"],
-                                  row["playing"], row["pos"], row["at_ms"])
+                                  row["playing"], row["pos"], row["at_ms"], row["breaks"], row["quiet"])
         chat = await self.all('SELECT id, member AS "by", name, role, said FROM chat WHERE room_id = %s '
                               "ORDER BY id DESC LIMIT %s", room_id, rooms.CHAT_KEPT)
-        return self.live.setdefault(room_id, rooms.Room(room_id, row["name"], playback, chat[::-1]))
+        return self.live.setdefault(room_id, rooms.Room(room_id, row["name"], playback, chat[::-1], row["plan"]))
 
     async def save(self, room):
         p = room.playback
-        await self.run("UPDATE rooms SET media_id = %s, playing = %s, pos = %s, at_ms = %s "
-                       "WHERE id = %s", p.media_id, p.playing, p.pos, p.at, room.id)
+        await self.run("UPDATE rooms SET media_id = %s, playing = %s, pos = %s, at_ms = %s, breaks = %s, plan = %s "
+                       "WHERE id = %s", p.media_id, p.playing, p.pos, p.at, Jsonb(p.breaks),
+                       room.plan and Jsonb(room.plan), room.id)
 
     async def ready_media(self, media_id):
         row = re.fullmatch(UUID, str(media_id)) and await self.one(
-            "SELECT id::text, title, duration FROM media "
+            "SELECT id::text, title, duration, quiet FROM media "
             "WHERE id = %s AND state = 'ready' AND NOT remove", media_id)
         if not row:
             raise Reject(404, "That film is not in the library.")
@@ -457,7 +458,7 @@ async def remove_media(app, req, who, media):
         raise Reject(404, "That film is not in the library.")
     for row in await app.all("SELECT id::text FROM rooms WHERE media_id = %s", media):
         room = await app.room(row["id"])
-        room.playback.load(None, 0.0, rooms.now_ms())
+        room.load(None, 0.0, rooms.now_ms())
         room.announce()
         await app.save(room)
     for room in app.live.values():
@@ -574,7 +575,7 @@ async def room_control(app, req, who, room):
     data, live, now = req.json(), await app.room(room), rooms.now_ms()
     action = data.get("do")
     if action == "play":
-        live.playback.play(now)
+        live.play(now)
     elif action == "pause":
         live.playback.pause(now)
     elif action == "seek":
@@ -584,13 +585,29 @@ async def room_control(app, req, who, room):
         live.playback.seek(min(to, 1e6), now)
     elif action == "load":
         film = await app.ready_media(data.get("media"))
-        live.playback.load(film["id"], film["duration"], now)
+        live.load(film["id"], film["duration"], now, film["quiet"])
         live.close_vote()
     else:
         raise Reject(400, "Unknown control.")
     live.announce(now)
     await app.save(live)
-    return live.playback.public()
+    return live.state()
+
+
+@route("POST", "/api/rooms/{room}/break")
+async def room_break(app, req, who, room):
+    """Intermissions: a rule for every film, a single one, or a change to one."""
+    await app.controller(who, room)
+    data, live, now = req.json(), await app.room(room), rooms.now_ms()
+    minutes = data.get("minutes", 10)
+    if type(minutes) is not int or not 1 <= minutes <= rooms.LONGEST / 60:
+        raise Reject(400, "An intermission lasts between 1 and 60 minutes.")
+    problem = live.intermission(data.get("when"), minutes * 60, now)
+    if problem:
+        raise Reject(409, problem)
+    live.announce(now)
+    await app.save(live)
+    return live.state()
 
 
 @route("POST", "/api/rooms/{room}/condition")

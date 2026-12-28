@@ -3,8 +3,9 @@
 import { addTracks, api, clockTime, copy, el, fill, sure, trackName } from "/static/common.js";
 import { createBallot } from "/static/ballot.js";
 import { createChat } from "/static/chat.js";
+import { createInterval } from "/static/interval.js";
 import { createPeople, personButtons } from "/static/people.js";
-import { Clock, correction, positionAt } from "/static/sync.js";
+import { Clock, correction, momentAt } from "/static/sync.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
@@ -15,7 +16,8 @@ const narrow = window.matchMedia("(max-width: 620px), (max-width: 1000px) and (o
 let code = location.hash.slice(1);
 let seated = false;     // came back through a link that has changed since, so there is no name to give
 let room = null;        // {id, name, you, role, code}
-let state = null;       // {media, duration, playing, pos, at} from the server
+let state = null;       // {media, duration, playing, pos, at, breaks, plan, rest} from the server
+let interval = false;   // an intermission is on
 let vote = { open: false };
 let title = "";         // of the film that is on
 let finished = false;   // the film has run to its end
@@ -102,6 +104,7 @@ function listen() {
     changed = performance.now();
     finished = false;
     if (state.media !== loaded) await load(state.media);
+    intermission.set(state);
     follow();
     arrange();
     if (first && narrow.matches && !state.media && mayChoose()) open("films");
@@ -201,14 +204,19 @@ function start() {
 function follow() {
   if (!state || over || !clock.ready) return;
   const now = clock.now();
-  const target = positionAt(state, now);
+  const moment = momentAt(state, now);
+  const target = moment.pos;
+  if (interval !== moment.left > 0) { interval = moment.left > 0; changed = performance.now(); }
+  const soon = moment.left || (moment.next ? moment.next.in : 0);
+  if (soon > 0 && soon < 0.26) setTimeout(follow, soon * 1000 + 1);       // on the dot, on every screen
   showTime(target);
+  intermission.draw(state, moment);
   report();
   const done = Boolean(state.media) && target >= state.duration - 0.25;
   if (done !== finished) { finished = done; arrange(); }
   if (!state.media || video.readyState === 0) return;
 
-  if (!state.playing || target >= state.duration) {
+  if (!state.playing || interval || target >= state.duration) {
     if (!video.paused) video.pause();
     video.playbackRate = 1;
     jumpedTo = null;
@@ -237,7 +245,8 @@ function follow() {
 
 function tell() {
   if (over) return;
-  if (!state.media) notice(choosing() ? "" : "Waiting for the host to pick a film");
+  if (interval) notice("");
+  else if (!state.media) notice(choosing() ? "" : "Waiting for the host to pick a film");
   else if (finished) notice(choosing() ? "" : "The end");
   else if (blocked && state.playing) {
     if (!$("notice").querySelector("button")) {
@@ -255,9 +264,10 @@ function notice(words) {
 
 // Lets the host see who is stuck, without waiting for them to say so.
 function report() {
-  const stuck = state.playing && state.media && !video.paused && video.readyState < 3;
+  const running = state.playing && !interval;
+  const stuck = running && state.media && !video.paused && video.readyState < 3;
   if (!stuck) stuckSince = 0; else if (!stuckSince) stuckSince = performance.now();
-  const condition = document.hidden && video.paused && state.playing ? "away"
+  const condition = document.hidden && video.paused && running ? "away"
     : stuckSince && performance.now() - stuckSince > 1000 ? "buffering" : "ok";
   if (condition === told) return;
   told = condition;
@@ -272,9 +282,9 @@ document.addEventListener("visibilitychange", () => {
 
 const control = (action) => telling(api("POST", path("/control"), action));
 
-const here = () => positionAt(state, clock.now());
-const toggle = () => { blocked = false; control({ do: state.playing ? "pause" : "play" }); };
-$("play").onclick = toggle;
+const here = () => momentAt(state, clock.now()).pos;
+const toggle = () => { blocked = false; control({ do: state.playing && !interval ? "pause" : "play" }); };
+$("play").onclick = $("resume").onclick = toggle;
 $("back").onclick = () => control({ do: "seek", to: here() - 10 });
 $("ahead").onclick = () => control({ do: "seek", to: here() + 10 });
 $("seek").oninput = () => { dragging = true; showTime(Number($("seek").value)); };
@@ -320,6 +330,22 @@ function stir() {
   resting = setTimeout(() => $("stage").classList.add("idle"), 2600);
 }
 ["mousemove", "touchstart", "keydown"].forEach((kind) => document.addEventListener(kind, stir, { passive: true }));
+
+const intermission = createInterval(
+  { board: $("interval"), count: $("count"), flash: $("flash"), marks: $("marks"), more: $("more"),
+    strip: $("next"), words: $("nextWords"), cancel: $("cancel"),
+    open: $("breaks"), form: $("plan"), length: $("rest"), buttons: Array.from($("plan").querySelectorAll("button")) },
+  {
+    say: (words) => chat.note(words).classList.add("call"),
+    act: (when, minutes) => telling(api("POST", path("/break"), { when, minutes }).then((fresh) => {
+      if ((when === "half" || when === "hour") && !fresh.breaks.length) {
+        chat.note(fresh.media ? "No intermission left to come in this film. It counts from the next one on."
+          : "Films of an hour or more will have an intermission.");
+      }
+    })),
+    // An iPhone's own full screen shows nothing but the picture, so it would seem stuck.
+    begins: () => { if (video.webkitDisplayingFullscreen && video.webkitExitFullscreen) video.webkitExitFullscreen(); },
+  });
 
 // The side: chat, films and people
 
@@ -449,9 +475,9 @@ function showTime(seconds) {
   }
   const whole = state ? Math.max(1, state.duration) : 1;
   $("seek").style.setProperty("--at", Math.min(100, 100 * Number($("seek").value) / whole) + "%");
-  $("clock").textContent = state && state.media
-    ? clockTime(dragging ? Number($("seek").value) : seconds) + " / " + clockTime(state.duration) : "";
-  $("play").textContent = state && state.playing ? "Pause" : "Play";
+  $("clock").textContent = state && state.media ? clockTime(dragging ? Number($("seek").value) : seconds) : "";
+  $("whole").textContent = state && state.media ? " / " + clockTime(state.duration) : "";
+  $("play").textContent = state && state.playing && !interval ? "Pause" : "Play";
   $("play").disabled = $("back").disabled = $("ahead").disabled = !(state && state.media);
 }
 

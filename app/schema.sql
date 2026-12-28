@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS media (
     height      integer NOT NULL DEFAULT 0,
     size_bytes  bigint NOT NULL DEFAULT 0,
     subs        jsonb NOT NULL DEFAULT '[]',
+    quiet       jsonb NOT NULL DEFAULT '[]',    -- good moments for an intermission, in seconds
     remove      boolean NOT NULL DEFAULT false,
     added_at    timestamptz NOT NULL DEFAULT now()
 );
@@ -73,6 +74,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     playing     boolean NOT NULL DEFAULT false,
     pos         double precision NOT NULL DEFAULT 0,
     at_ms       double precision NOT NULL DEFAULT 0,
+    breaks      jsonb NOT NULL DEFAULT '[]',    -- intermissions to come: [[position, seconds], ...]
+    plan        jsonb,                          -- the rule for every film: {"when", "length"}
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
@@ -100,6 +103,9 @@ CREATE INDEX IF NOT EXISTS chat_by_room ON chat (room_id, id);
 -- Columns that came later, for a server that was set up before them.
 ALTER TABLE media ADD COLUMN IF NOT EXISTS slow boolean NOT NULL DEFAULT false;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS began_at timestamptz;
+ALTER TABLE media ADD COLUMN IF NOT EXISTS quiet jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS breaks jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS plan jsonb;
 ALTER TABLE torrents ADD COLUMN IF NOT EXISTS files jsonb;
 ALTER TABLE torrents ADD COLUMN IF NOT EXISTS picked jsonb;
 ALTER TABLE torrents DROP CONSTRAINT IF EXISTS torrents_state_check;
@@ -121,7 +127,7 @@ GRANT SELECT, DELETE ON torrents, media TO "blanketfort-worker";
 GRANT UPDATE (name, hash, state, files, picked, error, size_bytes, done_bytes, rate, peers, started_at)
     ON torrents TO "blanketfort-worker";
 GRANT INSERT (torrent_id, title, source, source_subs, position) ON media TO "blanketfort-worker";
-GRANT UPDATE (state, slow, began_at, progress, error, method, duration, width, height, size_bytes, subs)
+GRANT UPDATE (state, slow, began_at, progress, error, method, duration, width, height, size_bytes, subs, quiet)
     ON media TO "blanketfort-worker";
 
 COMMIT;

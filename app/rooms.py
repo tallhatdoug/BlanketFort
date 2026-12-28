@@ -4,6 +4,10 @@ The server owns the truth about a room: which film, playing or paused, and the p
 a moment on the server's clock. Each browser works out where it should be from that and
 nudges itself into line. The host's own player follows the same state as everyone else's,
 so handing control to a moderator changes nothing about how playback works.
+
+An intermission is part of that same arithmetic: a point in the film where the position stands
+still for a while. It begins and ends on every screen by itself, whoever is around to press a
+button, and a restart of the server in the middle of it changes nothing.
 """
 
 import asyncio
@@ -18,6 +22,12 @@ CHAT_KEPT = 500       # messages a room remembers, and shows to someone who come
 TINTS = 7             # colours for names. style.css has them
 FAR_BEHIND = 500      # unsent chat news before a stuck browser is made to start afresh
 
+HOUR = 3600           # "every hour", and how long a film must be to stop halfway by itself
+LAST_PART = 1200      # no hourly intermission with less than this left to watch
+APART = 1200          # one that somebody asks for replaces planned ones closer than this
+NEAR = 180            # how far one may move to find a quiet moment in the film
+LONGEST = 3600
+
 _OFFSET = time.time() - time.monotonic()
 
 
@@ -27,44 +37,114 @@ def now_ms():
 
 
 class Playback:
-    """The shared state of one room. Pure arithmetic, no input or output."""
+    """The shared state of one room. Pure arithmetic, no input or output. sync.js does the same sums."""
 
-    def __init__(self, media_id=None, duration=0.0, playing=False, pos=0.0, at=0.0):
+    def __init__(self, media_id=None, duration=0.0, playing=False, pos=0.0, at=0.0, breaks=(), quiet=()):
         self.media_id, self.duration = media_id, duration
         self.playing, self.pos, self.at = playing, pos, at
+        self.breaks = [list(b) for b in breaks]     # [[position, seconds], ...] to come, in order
+        self.quiet = list(quiet)                    # moments in the film when nobody is talking
+
+    def moment(self, now):
+        """Where the film is, and how many seconds are left of the intermission that is on, if any."""
+        if not self.playing:
+            return self.pos, 0
+        pos = self.pos + max(0.0, now - self.at) / 1000
+        for start, length in self.breaks:
+            if pos < start:
+                break
+            if pos < start + length:
+                return start, start + length - pos
+            pos -= length
+        return min(pos, self.duration), 0
 
     def position(self, now):
-        if not self.playing:
-            return self.pos
-        return min(self.pos + max(0.0, now - self.at) / 1000, self.duration)
+        return self.moment(now)[0]
 
     def settle(self, now):
-        """A film that has run out is paused at its end."""
-        if self.playing and self.position(now) >= self.duration:
-            self.playing, self.pos = False, self.duration
+        """Bring the state up to this moment, and return what is left of an intermission. The one
+        that is on comes first in the list. A film that has run out is paused at its end."""
+        pos, left = self.moment(now)
+        if self.playing:
+            self.breaks = [[pos, left]] * bool(left) + [b for b in self.breaks if b[0] > pos]
+            self.pos, self.at, self.playing = pos, max(now, self.at), pos < self.duration
+        return left
 
     def play(self, now):
-        self.settle(now)
-        if not self.media_id or self.playing:
-            return
-        if self.pos >= self.duration - 0.5:
-            self.pos = 0.0
+        """Also ends an intermission early. Returns True if a finished film starts over."""
+        left, over = self.settle(now), False
+        if left:
+            self.breaks.pop(0)
+        elif self.playing or not self.media_id:
+            return False
+        elif self.pos >= self.duration - 0.5:
+            self.pos, over = 0.0, True
         self.playing, self.at = True, now + LEAD_MS
+        return over
 
     def pause(self, now):
-        self.pos, self.playing, self.at = self.position(now), False, now
+        """During an intermission, this makes it last until someone presses play."""
+        if self.settle(now):
+            self.breaks.pop(0)
+        self.playing, self.at = False, now
 
     def seek(self, to, now):
-        self.settle(now)
+        """Intermissions that are jumped over do not come. One that is on goes on, at the new place."""
+        left = self.settle(now)
         self.pos = min(max(0.0, to), self.duration)
-        self.at = now + LEAD_MS if self.playing else now
+        self.breaks = [[self.pos, left]] * bool(left) + [b for b in self.breaks[bool(left):] if b[0] > self.pos]
+        self.at = now + LEAD_MS if self.playing and not left else now
 
-    def load(self, media_id, duration, now):
-        self.__init__(media_id, duration, False, 0.0, now)
+    def load(self, media_id, duration, now, quiet=()):
+        self.__init__(media_id, duration, False, 0.0, now, (), quiet)
+
+    # Intermissions
+
+    def rest(self, length, now, after=0.0):
+        """One intermission, so many seconds of film from now. Returns False if the film ends first."""
+        left = self.settle(now)
+        start = self.pos + after
+        if not self.media_id or start >= self.duration - 1:
+            return False
+        current = self.breaks[:1] if left and after else []
+        self.breaks = current + sorted([[start, length]] + [
+            b for b in self.breaks[bool(left):] if abs(b[0] - start) > APART])
+        if not after:
+            self.playing, self.at = True, now       # so that the film goes on by itself afterwards
+        return True
+
+    def plan(self, when, length, now, asked=False):
+        """Intermissions by a rule: "half" or "hour". Short films play through, unless somebody
+        asked for this one."""
+        left = self.settle(now)
+        marks = []
+        if when == "half" and (asked or self.duration >= HOUR):
+            marks = [self.duration / 2]
+        elif when == "hour":
+            marks = range(HOUR, max(HOUR, int(self.duration - LAST_PART) + 1), HOUR)
+        marks = [min((q for q in self.quiet if abs(q - mark) <= NEAR), key=lambda q: abs(q - mark), default=mark)
+                 for mark in marks]
+        self.breaks = self.breaks[:bool(left)] + [[mark, length] for mark in marks if mark > self.pos]
+
+    def more(self, seconds, now):
+        left = self.settle(now)
+        if left:
+            self.breaks[0][1] = min(left + seconds, LONGEST)
+        return bool(left)
+
+    def resize(self, length, now):
+        left = self.settle(now)
+        self.breaks = self.breaks[:bool(left)] + [[start, length] for start, _ in self.breaks[bool(left):]]
+
+    def cancel(self, now):
+        if self.settle(now):
+            self.at = now + LEAD_MS
+        self.breaks = []
 
     def public(self):
         return {"media": self.media_id, "duration": self.duration, "playing": self.playing,
-                "pos": round(self.pos, 3), "at": round(self.at)}
+                "pos": round(self.pos, 3), "at": round(self.at),
+                "breaks": [[round(start, 3), round(length, 3)] for start, length in self.breaks]}
 
 
 class Pace:
@@ -134,8 +214,9 @@ def plain(name):
 
 
 class Room:
-    def __init__(self, room_id, name, playback, chat=()):
+    def __init__(self, room_id, name, playback, chat=(), plan=None):
         self.id, self.name, self.playback = room_id, name, playback
+        self.plan = plan          # {"when": "half" or "hour", "length": seconds}, for every film
         self.streams = set()
         self.tints = {}           # member id -> which colour their name has, in order of arrival
         self.chat = collections.deque((self.tinted(line) for line in chat), CHAT_KEPT)
@@ -158,7 +239,47 @@ class Room:
         now = now_ms() if now is None else now
         self.playback.settle(now)
         for stream in self.streams:
-            stream.send("state", self.playback.public())
+            stream.send("state", self.state())
+
+    def state(self):
+        plan = self.plan or {}
+        return {**self.playback.public(), "plan": plan.get("when"), "rest": plan.get("length")}
+
+    def load(self, media_id, duration, now, quiet=()):
+        self.playback.load(media_id, duration, now, quiet)
+        self.follow_plan(now)
+
+    def play(self, now):
+        if self.playback.play(now):
+            self.follow_plan(now)
+
+    def follow_plan(self, now):
+        if self.plan:
+            self.playback.plan(self.plan["when"], self.plan["length"], now)
+
+    def intermission(self, when, length, now):
+        """A rule for every film, a single one, or a change. Returns what is in the way, if anything."""
+        playback = self.playback
+        if when in ("half", "hour"):
+            self.plan = {"when": when, "length": length}
+            playback.plan(when, length, now, asked=True)
+        elif when in ("soon", "now"):
+            if not playback.media_id:
+                return "Put a film on first."
+            if not playback.rest(length, now, 300 if when == "soon" else 0):
+                return "The film is over before that."
+        elif when == "length":
+            playback.resize(length, now)
+            self.plan = self.plan and {**self.plan, "length": length}
+        elif when == "more":
+            if not playback.more(length, now):
+                return "There is no intermission on right now."
+        elif when == "off":
+            self.plan = None
+            playback.cancel(now)
+        else:
+            return "Unknown kind of intermission."
+        return None
 
     # Coming and going
 
@@ -169,7 +290,7 @@ class Room:
         self.streams.add(stream)
         self.playback.settle(now_ms())
         stream.send("you", {"id": member["id"], "role": member["role"]})
-        stream.send("state", self.playback.public())
+        stream.send("state", self.state())
         stream.send("vote", self.ballot(member["id"]))
         stream.add("chat", list(self.chat))
         self.soon("roster")

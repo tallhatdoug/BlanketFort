@@ -212,6 +212,24 @@ def check_result(target, plan):
             "height": int(number(video.get("height"))), "size": os.path.getsize(target)}
 
 
+def quiet_moments(target, length):
+    """Good places for an intermission: the longest silence around the middle and around every
+    full hour, so that it does not come in the middle of a sentence."""
+    found = []
+    for mark in (length / 2, *range(3600, int(length), 3600)):
+        reach = min(180, length / 10)
+        done = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", *GUARD, "-ss", f"{mark - reach:.2f}",
+                               "-t", f"{2 * reach:.2f}", "-i", f"file:{target}", "-map", "0:a:0", "-af",
+                               "silencedetect=noise=-38dB:d=0.5", "-f", "null", "-"],
+                              capture_output=True, timeout=300, check=False)
+        silences = [(number(lasted), number(end)) for end, lasted in re.findall(
+            rb"silence_end: ([\d.]+) \| silence_duration: ([\d.]+)", done.stderr)]
+        if silences:
+            lasted, end = max(silences)
+            found.append(round(mark - reach + end - lasted / 2, 2))
+    return found
+
+
 def embedded_subtitles(source, folder, plan):
     """Text subtitle tracks inside the file, as WebVTT. A broken track is skipped."""
     found = []
@@ -286,7 +304,8 @@ def work(job):
                     kept.append(track)
                     continue
             os.unlink(path)
-    result.update(subs=kept, method="copied" if plan["keep_video"] else "converted")
+    result.update(subs=kept, quiet=quiet_moments(target, result["duration"]),
+                  method="copied" if plan["keep_video"] else "converted")
     return result
 
 

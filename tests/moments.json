@@ -1,0 +1,16 @@
+[
+  {"why": "paused", "state": {"playing": false, "pos": 12, "at": 0, "duration": 100, "breaks": [[50, 10]]}, "now": 99000, "pos": 12, "left": 0},
+  {"why": "about to start", "state": {"playing": true, "pos": 12, "at": 5000, "duration": 100, "breaks": []}, "now": 4700, "pos": 12, "left": 0},
+  {"why": "playing", "state": {"playing": true, "pos": 12, "at": 5000, "duration": 100, "breaks": []}, "now": 9500, "pos": 16.5, "left": 0},
+  {"why": "ran out", "state": {"playing": true, "pos": 12, "at": 0, "duration": 100, "breaks": []}, "now": 1000000, "pos": 100, "left": 0},
+  {"why": "before an intermission", "state": {"playing": true, "pos": 0, "at": 0, "duration": 100, "breaks": [[50, 10]]}, "now": 49000, "pos": 49, "left": 0, "next": 1},
+  {"why": "its first moment", "state": {"playing": true, "pos": 0, "at": 0, "duration": 100, "breaks": [[50, 10]]}, "now": 50000, "pos": 50, "left": 10},
+  {"why": "in the middle of it", "state": {"playing": true, "pos": 0, "at": 0, "duration": 100, "breaks": [[50, 10]]}, "now": 57500, "pos": 50, "left": 2.5},
+  {"why": "just over", "state": {"playing": true, "pos": 0, "at": 0, "duration": 100, "breaks": [[50, 10]]}, "now": 60000, "pos": 50, "left": 0},
+  {"why": "well after it", "state": {"playing": true, "pos": 0, "at": 0, "duration": 100, "breaks": [[50, 10]]}, "now": 75000, "pos": 65, "left": 0},
+  {"why": "on already", "state": {"playing": true, "pos": 50, "at": 1000, "duration": 100, "breaks": [[50, 4]]}, "now": 2000, "pos": 50, "left": 3},
+  {"why": "between two", "state": {"playing": true, "pos": 0, "at": 0, "duration": 100, "breaks": [[30, 10], [60, 20]]}, "now": 65000, "pos": 55, "left": 0, "next": 5},
+  {"why": "the second", "state": {"playing": true, "pos": 0, "at": 0, "duration": 100, "breaks": [[30, 10], [60, 20]]}, "now": 71000, "pos": 60, "left": 19},
+  {"why": "after both, to the end", "state": {"playing": true, "pos": 0, "at": 0, "duration": 100, "breaks": [[30, 10], [60, 20]]}, "now": 129000, "pos": 99, "left": 0},
+  {"why": "two at one place", "state": {"playing": true, "pos": 30, "at": 0, "duration": 100, "breaks": [[30, 5], [30, 5]]}, "now": 8000, "pos": 30, "left": 2}
+]

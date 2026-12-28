@@ -1,6 +1,7 @@
 """Fast tests that need nothing but Python. Run all of them: python3 -m unittest discover tests"""
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -268,6 +269,102 @@ class Playback(unittest.TestCase):
         empty.play(0)
         self.assertFalse(empty.playing)
 
+    def test_the_browser_and_the_server_agree_on_where_the_film_is(self):       # sync.test.mjs reads the same file
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "moments.json"), encoding="utf-8") as handle:
+            for case in json.load(handle):
+                with self.subTest(case["why"]):
+                    state = case["state"]
+                    playback = rooms.Playback("m", state["duration"], state["playing"], state["pos"], state["at"], state["breaks"])
+                    self.assertEqual(playback.moment(case["now"]), (case["pos"], case["left"]))
+                    playback.settle(case["now"])        # and settling changes nothing about it
+                    self.assertEqual(playback.moment(case["now"]), (case["pos"], case["left"]))
+                    self.assertAlmostEqual(playback.position(case["now"] + 60_000), rooms.Playback(
+                        "m", state["duration"], state["playing"], state["pos"], state["at"], state["breaks"]).position(case["now"] + 60_000))
+
+
+class Intermissions(unittest.TestCase):
+    def setUp(self):
+        self.p = rooms.Playback("m", 7200.0, True, 0.0, 0.0)
+
+    def at(self, minutes, seconds=0.0):
+        """Film minutes, and seconds left of an intermission, after so many minutes on the clock."""
+        pos, left = self.p.moment(minutes * 60_000 + seconds * 1000)
+        return round(pos / 60, 2), round(left)
+
+    def test_halfway_with_nobody_there(self):
+        self.p.plan("half", 600, 0)
+        self.assertEqual([self.at(59), self.at(60), self.at(69), self.at(70), self.at(130), self.at(500)],
+                         [(59, 0), (60, 600), (60, 60), (60, 0), (120, 0), (120, 0)])
+
+    def test_every_hour_but_not_just_before_the_end(self):
+        self.p.duration = 3 * 3600 + 600
+        self.p.plan("hour", 300, 0)
+        self.assertEqual(self.p.breaks, [[3600, 300], [7200, 300]])
+        self.assertEqual(self.at(3 * 60), (170, 0))
+
+    def test_short_films_play_through_unless_someone_asks(self):
+        self.p.duration = 1500
+        self.p.plan("half", 600, 0)
+        self.assertEqual(self.p.breaks, [])
+        self.p.plan("half", 600, 0, asked=True)
+        self.assertEqual(self.p.breaks, [[750, 600]])
+
+    def test_it_waits_for_a_quiet_moment(self):
+        self.p.quiet = [100, 3500.5, 3650, 7000]
+        self.p.plan("half", 600, 0)
+        self.assertEqual(self.p.breaks[0][0], 3650)
+        self.p.quiet = [3000]
+        self.p.plan("half", 600, 0)
+        self.assertEqual(self.p.breaks[0][0], 3600)
+
+    def test_jumping_past_it_skips_it_and_jumping_back_keeps_it(self):
+        self.p.plan("half", 600, 0)
+        self.p.seek(600, 0)
+        self.assertEqual(len(self.p.breaks), 1)
+        self.p.seek(4000, 0)
+        self.p.seek(0, 0)
+        self.assertEqual(self.p.breaks, [])
+
+    def test_during_one(self):
+        def begin():
+            self.p = rooms.Playback("m", 7200.0, True, 0.0, 0.0)
+            self.p.plan("half", 600, 0)
+        begin()
+        self.p.play(62 * 60_000)                                       # ends it early
+        self.assertEqual((self.p.pos, self.p.playing, self.p.breaks), (3600, True, []))
+        begin()
+        self.p.pause(62 * 60_000)                                      # makes it last
+        self.assertEqual(self.at(500), (60, 0))
+        self.assertEqual((self.p.playing, self.p.breaks), (False, []))
+        begin()
+        self.p.seek(3570, 62 * 60_000)                                 # rewinds a little, and stays on
+        self.assertEqual([self.at(63), self.at(71)], [(59.5, 420), (60.5, 0)])
+        begin()
+        self.assertTrue(self.p.more(300, 62 * 60_000))
+        self.assertEqual([self.at(74), self.at(76)], [(60, 60), (61, 0)])
+        self.assertFalse(self.p.more(300, 80 * 60_000))
+        begin()
+        self.p.cancel(62 * 60_000)
+        self.assertEqual(self.p.position(62 * 60_000 + rooms.LEAD_MS + 1000), 3601)
+
+    def test_one_that_somebody_asks_for(self):
+        self.p.plan("hour", 600, 0)
+        self.assertTrue(self.p.rest(300, 50 * 60_000, 300))            # in five minutes, instead of the one at 1:00
+        self.assertEqual(self.p.breaks, [[3300, 300]])
+        self.p.pause(51 * 60_000)
+        self.assertTrue(self.p.rest(120, 52 * 60_000))                 # now, although the film is paused
+        self.assertEqual([self.at(53), self.at(55)], [(51, 60), (52, 0)])
+        self.p.seek(7199.5, 60 * 60_000)
+        self.assertFalse(self.p.rest(300, 60 * 60_000))
+        self.assertFalse(self.p.rest(300, 60 * 60_000, 300))
+
+    def test_a_restart_of_the_server_in_the_middle(self):
+        self.p.plan("half", 600, 0)
+        self.p.settle(61 * 60_000)
+        kept = json.loads(json.dumps([self.p.playing, self.p.pos, self.p.at, self.p.breaks]))
+        self.p = rooms.Playback("m", 7200.0, *kept)
+        self.assertEqual([self.at(62), self.at(71)], [(60, 480), (61, 0)])
+
 
 class Rooms(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -345,6 +442,27 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         for number in range(6):
             self.join(str(number), "N")
         self.assertEqual(len({p["tint"] for p in self.room.roster()} | {0}), 7)
+
+    async def test_a_plan_for_intermissions_goes_for_every_long_film(self):
+        ana = self.join("1", "Ana")
+        self.assertIsNone(self.room.intermission("half", 600, 0))
+        self.room.load("a", 5000, 0)
+        self.assertEqual(self.room.playback.breaks, [[2500, 600]])
+        self.room.load("b", 1500, 0)
+        self.assertEqual(self.room.playback.breaks, [])
+        self.room.load("c", 8000, 0, quiet=[4100])
+        self.room.intermission("length", 900, 0)
+        self.room.announce(0)
+        self.assertEqual((ana.latest["state"]["breaks"], ana.latest["state"]["plan"], ana.latest["state"]["rest"]), ([[4100, 900]], "half", 900))
+        self.room.play(0)
+        self.room.play(10**8)                       # long over, so this starts it again
+        self.assertEqual((self.room.playback.pos, self.room.playback.breaks), (0, [[4100, 900]]))
+        self.room.intermission("off", 0, 10**8)
+        self.assertEqual((self.room.playback.breaks, self.room.state()["plan"]), ([], None))
+        for wrong in ("more", "sometimes"):
+            self.assertTrue(self.room.intermission(wrong, 300, 0))
+        self.room.load(None, 0, 0)
+        self.assertTrue(self.room.intermission("now", 300, 0))
 
     async def test_talking_too_fast(self):
         now = [0.0]

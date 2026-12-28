@@ -203,13 +203,33 @@ button.line:hover .letters { color: var(--red); }
 .hall.guest .control, .hall.nofilm .film, .hall.over .side, .hall.over .desk, .hall.over .ballot { display: none; }
 .hall.folded .side { display: none; }
 .stage { flex: 1; min-width: 0; position: relative; background: #000; display: flex; flex-direction: column; }
-.stage video { flex: 1; min-height: 0; width: 100%; background: #000; }
+.screen { flex: 1; min-height: 0; position: relative; }
+.screen video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
 .stage .notice {
   position: absolute; left: 0; right: 0; top: 38%; text-align: center; padding: 0 20px;
   font: 44px/1.1 var(--board); text-transform: uppercase; color: #fff; pointer-events: none;
   text-shadow: 0 0 18px #000, 0 0 4px #000;
 }
 .stage .notice .do { pointer-events: auto; font: 600 19px/1.4 "Legible", sans-serif; text-shadow: none; }
+
+/* An intermission is one more line on the letterboard. Its rail runs out as the time does. */
+.interval {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 0 7%; background: rgba(0, 0, 0, .8);
+  display: flex; flex-direction: column; justify-content: center;
+}
+.interval .line {
+  display: flex; align-items: flex-end; justify-content: space-between; padding-bottom: 6px;
+  background: linear-gradient(90deg, var(--aisle) var(--left, 0%), #39444a var(--left, 0%)) bottom / 100% 5px no-repeat;
+}
+.interval .letters { color: #fff; font-size: 64px; font-size: clamp(40px, 8vw, 108px); margin-right: 24px; }
+.interval .count { font: 64px/1 var(--board); font-size: clamp(40px, 8vw, 108px); color: var(--aisle); flex: none; }
+.interval p { color: #dbe3e6; font-size: 19px; padding-top: 16px; }
+.interval .control { padding-top: 14px; }
+.interval .do { margin-right: 24px; }
+.flash {
+  position: absolute; top: 20px; left: 50%; transform: translateX(-50%); max-width: 90%; width: max-content;
+  background: rgba(0, 0, 0, .82); color: var(--aisle); padding: 8px 20px; font-size: 20px; text-align: center;
+}
 
 .desk { background: #000; padding: 0 18px 10px; }
 .desk .seek { display: block; width: 100%; margin: 0; height: 22px; -webkit-appearance: none; appearance: none; background: none; }
@@ -220,6 +240,11 @@ button.line:hover .letters { color: var(--red); }
 .desk .seek:disabled::-webkit-slider-thumb { visibility: hidden; }
 .desk .seek:disabled::-moz-range-thumb { visibility: hidden; }
 .desk .seek:disabled { cursor: default; }
+.bar { position: relative; }
+.marks i {                              /* where the intermissions are. The thumb is 14px wide */
+  position: absolute; top: 5px; width: 3px; height: 12px; margin-left: -1.5px; pointer-events: none;
+  left: calc(7px + (100% - 14px) * var(--where, 0)); background: #fff;
+}
 .desk .keys { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 .desk .keys > * { margin: 4px 20px 4px 0; }
 .desk .keys > :last-child { margin-right: 0; }
@@ -239,6 +264,16 @@ button.line:hover .letters { color: var(--red); }
 .side .top { padding: 14px 18px 8px; }
 .side h1 { font: 34px/1 var(--board); text-transform: uppercase; overflow-wrap: anywhere; max-height: 3em; overflow: hidden; }
 .side .top .also { padding: 6px 0 4px; }
+.next { display: flex; align-items: baseline; justify-content: space-between; padding: 7px 18px; border-bottom: 1px solid #2b3439; color: var(--aisle); }
+.next .also { padding: 0; margin: 0 0 0 16px; font-size: 15px; }
+.plan { padding: 6px 18px 16px; }
+.plan select { background: #000; border: 1px solid #5c6a70; padding: 6px 4px; margin-left: 6px; }
+.plan div { display: flex; flex-wrap: wrap; align-items: center; padding: 10px 0 2px; }
+.plan .also { margin-right: 18px; }
+.plan p { color: #9fadb3; font-size: 15px; padding-top: 4px; }
+.pick-one { background: none; border: 2px solid #dbe3e6; padding: 5px 14px; margin: 4px 12px 4px 0; font-weight: 600; }
+.pick-one:hover { background: #dbe3e6; color: #000; }
+.pick-one[aria-pressed=true] { background: var(--aisle); border-color: var(--aisle); color: #000; }
 .tabs { display: flex; padding: 2px 18px 0; border-bottom: 1px solid #2b3439; }
 .tabs button {
   background: none; border: 0; border-bottom: 3px solid transparent; margin: 0 22px -1px 0; padding: 6px 0 3px;
@@ -260,6 +295,7 @@ button.line:hover .letters { color: var(--red); }
 .lines button.by:hover { text-decoration: underline; text-underline-offset: 3px; }
 .side small { font-size: 13.5px; color: #9fadb3; margin-right: 7px; }
 .lines .note { color: #9fadb3; font-size: 15px; }
+.lines .note.call { color: var(--aisle); font-size: 16px; }
 .lines .note .also { padding: 0; margin: 0; }
 .acts { padding: 2px 0 5px; }
 .acts .also { font-size: 15px; padding: 3px 0; margin-right: 16px; }
@@ -309,7 +345,7 @@ button.line:hover .letters { color: var(--red); }
 .stage .ballot ul { padding-top: 14px; }
 .stage .pick { display: flex; align-items: flex-end; justify-content: space-between; }
 .stage .pick .letters { font-size: 34px; font-size: clamp(28px, 3.4vw, 46px); padding-right: 24px; }
-.choosing video, .choosing .notice { display: none; }
+.choosing .screen { display: none; }
 
 .side .ballot { padding: 14px 18px 20px; }
 .side .ballot h2 { font-size: 30px; }
@@ -324,25 +360,34 @@ button.line:hover .letters { color: var(--red); }
 @media (max-width: 620px), (max-width: 1000px) and (orientation: portrait) {
   .hall { flex-direction: column; }
   .stage { flex: none; }
-  .stage video { flex: none; height: 56.25vw; }
+  .screen { flex: none; height: 56.25vw; }
+  .interval p { font-size: 16px; padding-top: 8px; }
+  .interval .control { padding-top: 8px; }
+  .interval .do { padding: 5px 14px; }
+  .flash { top: 10px; font-size: 16px; padding: 5px 14px; }
   .stage .notice { top: 20vw; font-size: 28px; }
   .desk { padding: 0 12px 4px; }
   .desk .keys > * { margin: 2px 14px 2px 0; }
   .desk .keys .clock { margin-right: auto; }
-  .desk .play { padding: 6px 12px; min-width: 76px; }
+  .desk .play { padding: 6px 10px; min-width: 70px; }
+  .desk .keys > .control { margin-right: 11px; }         /* so that it all stays on one row */
+  .hall:not(.guest) .whole { display: none; }
+  .pick-one { padding: 5px 10px; margin-right: 10px; }
+  .plan .also { margin-right: 14px; }
+  .plan .also:last-child { margin-right: 0; }
   .desk .sound, #fold { display: none; }                  /* phones have buttons for that */
   .side { width: auto; flex: 1; border-left: 0; border-top: 1px solid #2b3439; }
   .side .top { display: flex; align-items: baseline; justify-content: space-between; padding: 8px 12px 0; }
   .side h1 { font-size: 26px; max-height: 1em; margin-right: 14px; }
-  .side .top .also { flex: none; margin-right: 0; padding: 0; font-size: 15px; }
+  .side .top .also { flex: none; margin: 0 0 0 14px; padding: 0; font-size: 15px; }
   .side .top .copy { width: 60%; }
   .tabs { padding: 0 12px; }
-  .lines li, .side .wrong { padding-left: 12px; padding-right: 12px; }
+  .lines li, .side .wrong, .next, .plan { padding-left: 12px; padding-right: 12px; }
   .talk form { padding: 6px 8px 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
   .people-here, .side .ballot { padding-left: 12px; padding-right: 12px; }
   .nofilm .desk { display: none; }
-  .nofilm .stage { height: 84px; }
-  .nofilm .stage video { display: none; }
+  .nofilm .stage, .nofilm .screen { height: 84px; }
+  .nofilm video { display: none; }
   .nofilm .stage .notice { top: 26px; }
   .nofilm.asking .stage, .nofilm:not(.guest) .stage { display: none; }
 }
@@ -362,8 +407,8 @@ button.line:hover .letters { color: var(--red); }
 }
 :-webkit-full-screen .desk { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, .78); }
 :fullscreen .desk { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, .78); }
-.stage:-webkit-full-screen video { height: 100%; }
-.stage:fullscreen video { height: 100%; }
+.stage:-webkit-full-screen .screen { height: 100%; }
+.stage:fullscreen .screen { height: 100%; }
 .stage.idle { cursor: none; }
 .stage.idle:-webkit-full-screen .desk, :-webkit-full-screen .stage.idle .desk { visibility: hidden; }
 .stage.idle:fullscreen .desk, :fullscreen .stage.idle .desk { visibility: hidden; }

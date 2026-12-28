@@ -5,10 +5,18 @@ const SETTLING = 0.3;      // the same, just after the host moved: one more jump
 const START_AT = 0.06;     // seconds off: start nudging the speed
 const STOP_AT = 0.02;      // close enough: back to normal speed
 
-// Where the film should be at a moment on the server's clock.
-export function positionAt(state, now) {
-  if (!state.playing) return state.pos;
-  return Math.min(state.pos + Math.max(0, now - state.at) / 1000, state.duration);
+// Where the film should be at a moment on the server's clock. At an intermission the position
+// stands still for a while: `left` is how many seconds of that remain. `next` says how long until
+// the next one, and how long that will last. rooms.py does the same sums.
+export function momentAt(state, now) {
+  if (!state.playing) return { pos: state.pos, left: 0, next: null };
+  let pos = state.pos + Math.max(0, now - state.at) / 1000;
+  for (const [start, length] of state.breaks) {
+    if (pos < start) return { pos, left: 0, next: { in: start - pos, length } };
+    if (pos < start + length) return { pos: start, left: start + length - pos, next: null };
+    pos -= length;
+  }
+  return { pos: Math.min(pos, state.duration), left: 0, next: null };
 }
 
 // What to do about being `drift` seconds ahead (or behind, if negative).

@@ -25,15 +25,26 @@
 
 <div class="hall" id="hall" hidden>
   <section class="stage" id="stage">
-    <video id="video" playsinline preload="auto"></video>
-    <div class="notice" id="notice" role="status"></div>
+    <div class="screen">
+      <video id="video" playsinline preload="auto"></video>
+      <div class="notice" id="notice" role="status"></div>
+      <div class="interval" id="interval" hidden>
+        <div class="line"><h2 class="letters">Intermission</h2><span class="count" id="count" role="timer"></span></div>
+        <p>The film goes on by itself.</p>
+        <div class="control"><button class="do" id="resume" type="button">Resume now</button><button class="also" id="more" type="button">5 more minutes</button></div>
+      </div>
+      <p class="flash" id="flash" hidden></p>
+    </div>
     <div class="desk" id="desk">
-      <input class="seek film" id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position in the film" disabled>
+      <div class="bar film">
+        <input class="seek" id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position in the film" disabled>
+        <div class="marks" id="marks"></div>
+      </div>
       <div class="keys">
         <button class="do play film control" id="play" type="button">Play</button>
         <button class="also film control" id="back" type="button" aria-label="Back 10 seconds">−10 s</button>
         <button class="also film control" id="ahead" type="button" aria-label="Ahead 10 seconds">+10 s</button>
-        <span class="clock film" id="clock"></span>
+        <span class="clock film"><span id="clock"></span><span class="whole" id="whole"></span></span>
         <select class="film" id="subs" aria-label="Subtitles"></select>
         <span class="sound film">
           <button class="mute" id="mute" type="button" aria-label="Mute" aria-pressed="false">
@@ -51,12 +62,28 @@
     <div class="top">
       <h1 id="showing"></h1>
       <button class="also control" id="invite" type="button">Copy invite link</button>
+      <button class="also control" id="breaks" type="button" aria-expanded="false" aria-controls="plan">Intermission</button>
     </div>
+    <form class="plan control" id="plan" hidden>
+      <label for="rest">Stop for</label>
+      <select id="rest">
+        <option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option>
+        <option value="20">20 minutes</option><option value="30">30 minutes</option>
+      </select>
+      <div>
+        <button class="pick-one" type="button" value="half" data-rule="1" aria-pressed="false">Halfway</button>
+        <button class="pick-one" type="button" value="hour" data-rule="1" aria-pressed="false">Every hour</button>
+        <button class="also" type="button" value="soon">In 5 min</button>
+        <button class="also" type="button" value="now">Now</button>
+      </div>
+      <p>The film stops for everyone and goes on by itself. Halfway and Every hour also count for the next films.</p>
+    </form>
     <nav class="tabs">
       <button type="button" id="chatTab">Chat</button>
       <button type="button" id="filmsTab" hidden>Films</button>
       <button type="button" id="peopleTab">People</button>
     </nav>
+    <p class="next" id="next" hidden><span id="nextWords"></span><button class="also control" id="cancel" type="button">Cancel</button></p>
     <p class="wrong" id="trouble" role="alert" hidden></p>
     <section class="panel talk" id="chatPanel">
       <ol class="lines" id="lines" role="log"></ol>

@@ -364,13 +364,15 @@ class Conversions:
                 raise ValueError(f"{name} is not a plain file")
         method = "copied" if result["method"] == "copied" else "converted"
         size = os.lstat(os.path.join(folder, "video.mp4")).st_size
-        subs = self.vet_subtitles(folder, tracks, float(result["duration"]))
+        length = float(result["duration"])
+        quiet = [float(moment) for moment in result["quiet"][:100] if 0 < float(moment) < length]
+        subs = self.vet_subtitles(folder, tracks, length)
         os.rename(folder, os.path.join(LIBRARY, media_id))
         self.db.execute(
             "UPDATE media SET state = 'ready', progress = 1, duration = %s, width = %s, height = %s, "
-            "size_bytes = %s, subs = %s, method = %s WHERE id = %s",
-            (float(result["duration"]), int(result["width"]), int(result["height"]), size,
-             Jsonb(subs), method, media_id))
+            "size_bytes = %s, subs = %s, quiet = %s, method = %s WHERE id = %s",
+            (length, int(result["width"]), int(result["height"]), size,
+             Jsonb(subs), Jsonb(quiet), method, media_id))
 
     def vet_subtitles(self, folder, tracks, length):
         """Write each subtitle file again from its bare words, or drop it. See subtitles.py."""

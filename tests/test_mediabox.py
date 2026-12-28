@@ -125,6 +125,16 @@ class Mediabox(unittest.TestCase):
         self.make("p.mkv", *PICTURE, *SOUND, *H264, "-c:a", "ac3")
         self.assertEqual(self.run_box("p.mkv", only_quick=True)["method"], "copied", self.log)
 
+    def test_quiet_moments_for_an_intermission(self):
+        self.make("i.mkv", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12:duration=60", "-f", "lavfi", "-i",
+                  "sine=frequency=440:duration=60", "-af", "volume=0:enable='between(t,26,27)+between(t,31,34)+between(t,50,59)'",
+                  *H264, "-c:a", "aac")
+        quiet = self.run_box("i.mkv")["quiet"]
+        self.assertEqual(len(quiet), 1, self.log)
+        self.assertAlmostEqual(quiet[0], 32.5, delta=0.2)
+        self.make("j.mkv", *PICTURE, *H264)
+        self.assertEqual(self.run_box("j.mkv")["quiet"], [], self.log)
+
     def test_language_choice_skips_commentary(self):
         self.make("g.mkv", *PICTURE, *SOUND, "-f", "lavfi", "-i", "anullsrc=d=8", *SOUND,
                   "-map", "0", "-map", "1", "-map", "2", "-map", "3", *H264, "-c:a", "aac",

@@ -4,14 +4,15 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const source = readFileSync(new URL("../static/sync.js", import.meta.url), "utf8");
-const { Clock, correction, positionAt } = await import("data:text/javascript," + encodeURIComponent(source));
+const { Clock, correction, momentAt } = await import("data:text/javascript," + encodeURIComponent(source));
 
-test("position follows the server's clock and stops at the end", () => {
-  const state = { playing: true, pos: 10, at: 1000, duration: 60 };
-  assert.equal(positionAt(state, 500), 10);
-  assert.equal(positionAt(state, 6000), 15);
-  assert.equal(positionAt(state, 1e9), 60);
-  assert.equal(positionAt({ ...state, playing: false }, 6000), 10);
+test("the browser and the server agree on where the film is", () => {      // test_units.py reads the same file
+  for (const { why, state, now, pos, left, next } of JSON.parse(readFileSync(new URL("moments.json", import.meta.url)))) {
+    const moment = momentAt(state, now);
+    assert.equal(moment.pos, pos, why);
+    assert.equal(moment.left, left, why);
+    if (next) assert.equal(moment.next.in, next, why);
+  }
 });
 
 test("small drift is ignored, medium drift changes speed, large drift jumps", () => {

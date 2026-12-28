@@ -21,7 +21,7 @@ mkdir blanketfort && curl -L https://github.com/tallhatdoug/BlanketFort/archive/
 
 You do not need a domain name. If you have one, point it at the server first and type it at the first question.
 
-To erase everything: `./deploy.sh --destroy`, then delete the server at your provider so it stops costing money.
+To erase everything: `sudo fort destroy`, then delete the server at your provider so it stops costing money.
 
 You can also do step 2 from your own computer, without signing in to the server. While this repository is private, this is the way that works, because GitHub gives the files only to people it knows:
 
@@ -30,7 +30,7 @@ git clone https://github.com/tallhatdoug/BlanketFort && cd BlanketFort
 ./deploy.sh root@203.0.113.7
 ```
 
-The same with `--destroy` erases it. `--yes` skips the questions, and `./deploy.sh --help` lists every option.
+`./deploy.sh root@203.0.113.7 --destroy` erases it again. `--yes` skips the questions, and `./deploy.sh --help` lists every option.
 
 ### Ephemeral or persistent
 
@@ -64,7 +64,7 @@ Choose *Open a room*, or *Watch together* under a film, and send people the link
 
 - **Moderators.** Open *People*, or click a name in the chat, and choose *Make moderator*.
 - **Voting.** *Let everyone vote* puts the library to a vote, for the first film or the next one. Viewers can see your film titles while a vote is open, but they can only watch what the room is showing.
-- **Intermissions.** Open *Intermission* above the chat, choose how long, and then *Halfway*, *Every hour*, *In 5 min* or *Now*. *Halfway* and *Every hour* also count for the films after this one, if they last an hour or more. Everyone sees the countdown and gets a reminder five minutes and one minute before. The film stops and goes on by itself, even if the host and the moderators have gone to bed. It stops at a quiet moment near the mark, so nobody is cut off in the middle of a sentence. Pressing play ends it early.
+- **Intermissions.** Open *Intermission* above the chat, choose how long, and then *Halfway*, *Every hour*, *In 5 min* or *Now*. *Halfway* and *Every hour* also count for the films after this one, if they last an hour or more. Everyone sees the countdown and gets a reminder five minutes and one minute before. The film stops and goes on by itself, even if the host and the moderators have gone to bed. It looks for a quiet moment near the mark, so that it does not cut a sentence in half. Pressing play ends it early.
 
   ![The word Intermission and a countdown over the film](docs/intermission.jpg)
 

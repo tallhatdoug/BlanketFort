@@ -1,188 +1,130 @@
 # Blanketfort
 
-A cinema on a server you can throw away. Paste a torrent link and it downloads the film, checks it, makes it playable and puts it on a page. Watch it alone in any browser, or send friends one link and watch together, with a chat beside the film and a vote on what comes next.
-
-Your own computer never touches the downloaded files. The server that does can be erased with one command.
+A cinema on a server you can throw away. Paste a torrent link, send your friends one link, and watch together in sync, with a chat beside the film. Your own computer never touches the files.
 
 ![A film on the left, the chat on the right, and a countdown to the intermission](docs/room.jpg)
 
-> **This is new.** Every change is tested on empty Debian 13 and Ubuntu 26.04 servers, from setup to a film on the screen. Real VPN accounts and real TVs have not been tried yet. [What was tested](DESIGN.md#what-was-tested)
+## Start
 
-## Set it up
+**1. Rent a server.** Debian 13 or Ubuntu 26.04, at least 2 GB of memory, and disk space for twice your biggest film. Pick a virtual server (KVM), not a container.
 
-**1. Rent a server.** Any VPS will do. Pick **Debian 13** or **Ubuntu 26.04**, at least 2 GB of memory, and disk space for twice your largest film. It should be a full virtual server (KVM), not a container, with ports 80 and 443 open. If you rent by the hour, [take more cores](#what-plays-and-how-soon).
-
-**2. Run `deploy.sh` on it.** Sign in to the server and paste this. It asks three questions, and pressing Enter three times is fine:
+**2. Sign in to it and paste this:**
 
 ```
-mkdir blanketfort && curl -L https://github.com/tallhatdoug/BlanketFort/archive/main.tar.gz | tar xz -C blanketfort --strip-components 1
-./blanketfort/deploy.sh
+curl -L https://github.com/tallhatdoug/BlanketFort/archive/main.tar.gz | tar xz
+./BlanketFort-main/deploy.sh
 ```
 
-**3. Open the address it prints** and type the passphrase next to it. Paste a magnet link, and watch over HTTPS when it is ready.
+It asks three things. Not sure? Press Enter.
 
-To erase everything: `sudo fort destroy`, then delete the server at your provider so it stops costing money.
+| It asks | Enter means | Or type |
+|---|---|---|
+| Domain name | Use the server's IP address | Yours. If it does not lead here yet, you see which DNS record to add |
+| Erase everything on restart? | Yes, gone for good | `n` to keep films and settings |
+| VPN for downloads | None | `ivpn` or `mullvad`. Your account number is used once and not kept |
 
-### With your own domain name, or without
+**3. Open the address it prints.** Choose *I'm the host* and type the passphrase.
 
-You do not need a domain name. If you have one, type it at the first question. Setup looks up where the name leads. If that is not the server yet, it tells you exactly which record to add, and checks again when you press Enter. To switch later: `sudo fort domain cinema.example.org`.
+## Use
 
-Either way the site is HTTPS only, with a free certificate from Let's Encrypt that renews by itself. Plain HTTP requests are sent on to HTTPS and never get anything else.
+- **Add a film.** Paste a magnet link. If it holds several videos, tick the ones you want.
+- **Watch together.** Click the film, *Watch together*, *Copy invite link*, and send it. Friends type a name and they are in, on phones too. Nobody installs anything.
+- **On a TV.** *TV* appears next to *Full screen* when Safari finds an Apple TV or Chrome finds a Chromecast. Or open the site in the TV's own browser and type the code shown under *People*.
+- **Share the remote.** Under *People*, *Make moderator* lets someone run the film and remove people.
+- **Vote.** *Let everyone vote* on what to watch.
+- **Take a break.** *Intermission* pauses for everyone, now, halfway or every hour, and goes on by itself.
+- **Done?** Run `sudo fort destroy`, then delete the server so it stops costing money.
 
-### From your own computer
+<img src="docs/phone.jpg" width="420" alt="The room on a phone: film on top, chat below, and the list of people">
 
-Step 2 also works without signing in to the server first:
+## Cheatsheet
+
+Type these on the server. Signed in as root? Leave out `sudo`. Part of a title is enough to name a film.
+
+```
+FILMS
+sudo fort add 'magnet:?…'             add one (--wait shows the progress)
+sudo fort list                        what is ready and what is on its way
+sudo fort choose bunny                pick from a torrent with several videos
+sudo fort rename bunny 'Big Bunny'    change the title
+sudo fort remove bunny                delete it, or stop the download
+sudo fort link bunny                  link for VLC or mpv, good for 12 hours
+
+FRIENDS
+sudo fort room bunny                  open a room and print its link
+sudo fort rooms                       open rooms and their links
+sudo fort close bunny                 close a room
+sudo fort invite                      link to browse the whole library
+sudo fort public on                   no code needed at all (off: needed again)
+
+SERVER
+sudo fort status                      is everything running?
+sudo fort passphrase                  new passphrase for you
+sudo fort domain cinema.example.org   use your own domain name
+sudo fort vpn setup ivpn              or mullvad, or a WireGuard file
+sudo fort vpn status                  is it up, and which address do others see?
+sudo fort vpn switch                  try another VPN server
+sudo fort vpn off                     download without it
+sudo fort logs                        what is going on (Ctrl+C stops)
+sudo fort destroy                     erase everything
+```
+
+In a room: `Space` pauses, arrows skip, `F` full screen, `M` mute, `C` hides the chat.
+
+## Trouble?
+
+| You see | Try |
+|---|---|
+| A certificate warning | Open ports 80 and 443 at your provider. With a domain, check that it leads here. Then `sudo systemctl start blanketfort-tls` |
+| *Looking for people who share this*, forever | Nobody is sharing that torrent now. Take another one |
+| *Making it playable* takes hours | Look for a version that says x264 or H.264, or rent more cores |
+| Everything is gone after a restart | That is the default. Set it up again and answer `n` to the second question |
+| Someone you removed is back | *People*, *Change the link* |
+| Something else | `sudo fort status`, then `sudo fort logs` |
+
+---
+
+## For the nerds
+
+[DESIGN.md](DESIGN.md) has all of it: how it is built, what it does not protect against, and what was tested. Not tested yet: real VPN accounts and real TVs. The short version:
+
+- **Parts.** nginx, Postgres, Transmission and ffmpeg from the system's own archive, each in its own sandbox. Security updates install themselves. HTTPS only, with or without a domain.
+- **Ephemeral or persistent.** By default everything sits on an encrypted disk whose key exists only in memory, so a restart or `destroy` makes it unreadable. Persistent mode uses ordinary files.
+- **Speed.** H.264 up to 20 Mbit/s is only repackaged, in minutes. Anything else is converted. On two cores a two-hour film takes a little over an hour from 1080p HEVC, and two to three from 4K HDR. Twice the cores, nearly twice as fast.
+- **Bandwidth.** Each viewer needs the film's full bitrate, often 4 to 10 Mbit/s.
+- **Not supported.** Archives, disc images, picture subtitles, ProRes, and films with only Dolby Vision colours.
+- **VPN.** Only downloads use it. The torrent client sits in a network whose only exit is the tunnel, so no tunnel means no traffic. Neither Mullvad nor IVPN offers port forwarding any more, so expect fewer peers. IVPN's US servers are left out, [as IVPN asks](https://www.ivpn.net/knowledgebase/general/do-you-allow-p2p-or-bittorrent-or-torrents-downloading/). `destroy` gives the device slot back. For Mullvad it asks for your number again.
+
+**From your own computer.** `--yes` asks nothing, `--help` lists every option.
 
 ```
 git clone https://github.com/tallhatdoug/BlanketFort && cd BlanketFort
 ./deploy.sh root@203.0.113.7
+./deploy.sh root@203.0.113.7 --destroy
 ```
 
-`./deploy.sh root@203.0.113.7 --destroy` erases it again. `--yes` skips the questions, and `./deploy.sh --help` lists every option.
+**Upgrade.** Repeat step 2. Films, rooms and settings stay.
 
-### Ephemeral or persistent
-
-|  | Ephemeral (default) | Persistent |
-|---|---|---|
-| After a restart | Everything is gone, for good | Everything comes back |
-| Storage | Encrypted disk. The key exists only in memory | Ordinary files |
-| After `--destroy` | Unreadable, because the key no longer exists | Deleted, but not overwritten |
-
-## Add films
-
-Sign in with the passphrase, paste a magnet link or a `.torrent` address, or drop a `.torrent` file on the page. The title goes up at once. Its letters fill in as the film downloads, then the line under it fills in while the film is made playable.
-
-![A season with its extras, each with a box to tick](docs/choose.png)
-
-- **You choose what to get.** A torrent with a single film starts by itself. If there is more in it, such as episodes, featurettes or bloopers, nothing is downloaded until you have picked from the list. Films and episodes start out ticked, extras do not.
-- **Names are cleaned up.** `www.Site.com - The.Long.Day.1998.1080p.BluRay.x264-GRP` becomes *The Long Day (1998)*. Rename anything that comes out wrong.
-- **Nothing else comes along.** Text files, pictures, programs, samples and adverts are skipped, and any scraps of them are deleted unopened. If a torrent has several copies of the same video, the largest wins.
-- **Subtitles are vetted.** Text subtitles are kept, whether they are inside the file or next to it. Each is reduced to plain words and timings, adverts are taken out, and the menu shows the language instead of a file name. Picture-based subtitles (from Blu-ray and DVD) are not supported.
-
-## Watch together
-
-Choose *Open a room*, or *Watch together* under a film, and send people the link. There is one link for everyone. They type a name and they are in.
-
-|  | Host | Moderator | Viewer |
-|---|---|---|---|
-| Watch in sync, chat, vote, own volume and subtitles | yes | yes | yes |
-| Play, pause, skip, choose the film, start a vote, plan intermissions | yes | yes | no |
-| Remove viewers and their messages | yes | yes | no |
-| Choose moderators, change the link, close the room | yes | no | no |
-
-- **Moderators.** Open *People*, or click a name in the chat, and choose *Make moderator*.
-- **Voting.** *Let everyone vote* puts the library to a vote, for the first film or the next one. Viewers can see your film titles while a vote is open, but they can only watch what the room is showing.
-- **Intermissions.** Open *Intermission* above the chat, choose how long, and then *Halfway*, *Every hour*, *In 5 min* or *Now*. *Halfway* and *Every hour* also count for the films after this one, if they last an hour or more. Everyone sees the countdown and gets a reminder five minutes and one minute before. The film stops and goes on by itself, even if the host and the moderators have gone to bed. It looks for a quiet moment near the mark, so that it does not cut a sentence in half. Pressing play ends it early.
-
-  ![The word Intermission and a countdown over the film](docs/intermission.jpg)
-
-- **Chat.** It lasts as long as the room, and is deleted with it. Links in messages are plain text and cannot be clicked.
-- **Removing someone** also stops their connection from coming back through the same link. If they return from another one, choose *Change the link*. Everyone already inside can stay.
-- **Keys.** Space pauses, arrows skip, `F` is full screen, `M` mutes, `C` hides the chat.
-
-### On a phone
-
-Open the link in the phone's own browser. There is nothing to install. Upright, the film is on top and the chat below it.
-
-![The room on a phone: film on top, chat below, and the list of people with the address for a TV](docs/phone.jpg)
-
-### On a TV
-
-- **Apple TV, AirPlay and Chromecast.** When there is one on your network, *TV* appears next to *Full screen*. Safari finds Apple TVs and other AirPlay screens, Chrome finds Chromecasts. Your phone or computer becomes the remote control. It keeps the TV in step with the room, give or take three seconds, and still has the chat. Subtitles stay behind on the phone. If you need them on the TV, mirror the phone's whole screen instead.
-- **A TV or console with a web browser** can join by itself. Open the address on it and type the code. The host finds both under *People*.
-- **A TV app such as VLC** can open a single film through a stream link.
-
-## Watch alone
-
-An invite link lets someone browse the whole library. A stream link opens one film in mpv, VLC or a TV app for 12 hours, with no sign-in. *Open to everyone* removes the need for a code.
-
-## From the command line
-
-On the server. If you are signed in as root, leave out `sudo`:
-
-```
-sudo fort add 'magnet:?xt=…' --wait     add a film and watch its progress
-sudo fort choose 3f2a                    pick from a torrent with several videos
-sudo fort list                           films, downloads and their short codes
-sudo fort room bunny                     open a room and print its link
-sudo fort link bunny                     stream link:  mpv "$(ssh root@server fort link bunny)"
-sudo fort invite                         library invite
-sudo fort status                         is everything running?
-sudo fort passphrase                     new passphrase, signs the host out everywhere
-sudo fort domain cinema.example.org      move the site to your own domain name
-```
-
-`sudo fort --help` shows the rest.
-
-## Downloading through a VPN
-
-Choose it during setup, or later:
-
-```
-sudo fort vpn setup mullvad              asks for your account number
-sudo fort vpn setup ivpn --country ch    asks for your account ID
-sudo fort vpn setup ~/tunnel.conf        any provider's WireGuard file
-sudo fort vpn status                     is it up, and which address do other people see?
-sudo fort vpn off
-```
-
-- **Neither provider has API keys.** The account number does that job, and it is the only credential on the account. Blanketfort uses it once to register this server, then forgets it.
-- **Only downloads use the VPN.** The website is still served from the server's own address.
-- **If the tunnel stops, downloads stop.** The torrent client lives in a network where the tunnel is the only way out.
-- **Expect fewer peers.** Mullvad and IVPN both ended port forwarding in 2023, so other people cannot connect to you first. Torrents with few seeders may be slow or stall.
-- Each install takes one of your account's device slots. `--destroy` gives an IVPN slot back by itself. For Mullvad it asks for your account number again, or tells you which device to remove.
-
-## What plays, and how soon
-
-Everything ends up as an H.264 MP4, which nearly every browser, phone and TV can play.
-
-| A two-hour film in… | What happens | Time on two ordinary cores |
-|---|---|---|
-| H.264 | Repackaged. The picture is not touched | seconds to a few minutes |
-| 1080p HEVC, 10-bit | Converted | a little over an hour |
-| 4K HDR | Made smaller, turned into ordinary colours, converted | two to three hours |
-
-These are worked out from short test clips, so a real film can take more or less. AV1, VP9 and older formats are converted too.
-
-- **If you can choose, pick H.264.** It is ready almost at once, and it never waits behind a film that is being converted.
-- **Otherwise, take more cores.** Converting uses every core there is, and a second one made it 1.8 times as fast. If you rent by the hour, take a bigger server for the evening.
-- One audio track is kept, in stereo. Set `AUDIO_LANG` to choose the language.
-- Archives, disc images and DVD folders are refused. So are films that only have Dolby Vision colours, and formats made for cameras and archives, such as ProRes. The page says why.
-
-Each viewer needs the film's full bitrate, often 4 to 10 Mbit/s. Ten people watching together can use 100 Mbit/s of the server's upload.
-
-## Settings
-
-Edit `/etc/blanketfort/blanketfort.conf`, then run `sudo systemctl restart blanketfort-worker`.
+**Settings** are in `/etc/blanketfort/blanketfort.conf`. Afterwards: `sudo systemctl restart blanketfort-worker`
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MAX_HEIGHT` | `1080` | Converted films are made to fit a 16:9 screen of this height |
-| `MAX_COPY_MBPS` | `20` | H.264 films above this bitrate are converted, so viewers can keep up |
+| `MAX_HEIGHT` | `1080` | Converted films fit a 16:9 screen of this height |
+| `MAX_COPY_MBPS` | `20` | H.264 above this bitrate is converted too, so viewers can keep up |
 | `ALWAYS_REENCODE` | `0` | `1` redraws every picture, so no original video data reaches a viewer. Slow |
-| `AUDIO_LANG` | | Preferred audio track, for example `eng` |
+| `AUDIO_LANG` | | Preferred language of the sound, for example `eng` |
 | `ACTIVE_DOWNLOADS` | `3` | Downloads at the same time |
 
-## Looking after it
-
-Security updates install themselves every day, and the programs they touch are restarted. To upgrade Blanketfort, run the new `deploy.sh`: films, rooms and settings stay. `sudo fort logs` follows the logs, which name films only by random id.
-
-## Tests
+**Tests**
 
 ```
-python3 -m unittest discover tests     needs ffmpeg and python3-psycopg for some of them
+python3 -m unittest discover tests     some need ffmpeg and python3-psycopg
 node --test tests/sync.test.mjs
-tests/server/run.sh debian13           an empty server in a virtual machine, from setup to a film
+tests/server/run.sh debian13           empty virtual machine, from setup to a film
 ```
-
-[DESIGN.md](DESIGN.md) explains how it is built, why, what it defends against, and what has and has not been tested.
 
 ## Licence
 
-**Free, unless you make money with it.** Film nights, hobby projects, schools and charities can use it, change it and pass it on. The exact terms are the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+Free, unless you make money with it: [PolyForm Noncommercial 1.0.0](LICENSE.md). For commercial use, open an issue and ask first. By sending in a change, you agree that it may be offered under both licences.
 
-To earn money with it, for example by selling it, hosting it for paying customers or building it into a paid product, you need a paid licence first. Open an issue to ask for one.
-
-By sending in a change, you agree that it may be offered under both licences.
-
-The fonts, League Gothic and Atkinson Hyperlegible Next, are under the SIL Open Font License. The film in the pictures is *Big Buck Bunny*, © 2008 Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+Fonts: League Gothic and Atkinson Hyperlegible Next, SIL Open Font License. Pictures: *Big Buck Bunny*, © 2008 Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).

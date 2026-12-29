@@ -7,6 +7,8 @@ say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAILED: %s\n' "$*"; exit 1; }
 field() { python3 -c 'import functools, json, sys
 print(functools.reduce(lambda part, key: part[key], sys.argv[1:], json.load(sys.stdin)))' "$@"; }
+# The address may only work from outside. The certificate is a stand-in.
+web() { curl -ks --connect-to '::127.0.0.1:' "$@"; }
 
 tests() {
     say "The other tests, with this system's own versions"
@@ -46,8 +48,8 @@ evening() {
     say "Two films from two torrents"
     for torrent in /srv/world/torrents/*; do timeout 600 fort add "$torrent" --wait | tr '\r' '\n' | tail -n 1; done
     fort list
-    fort list | grep -q 'The Long Day (1998)' || fail "the first film is missing"
-    fort list | grep -q 'Small Sky (2021)' || fail "the second film is missing"
+    fort list | grep -q '  The Long Day (1998)' || fail "the first film is missing"
+    fort list | grep -q '  Small Sky (2021)' || fail "the second film is missing"
     watch_them
 }
 
@@ -55,15 +57,15 @@ watch_them() {
     local link site room code
     say "Watching"
     link=$(fort link "long day") site=${link%%/s/*}
-    curl -fks -r 0-99 "$link" | grep -aq ftyp || fail "the stream link does not play"
+    web -f -r 0-99 "$link" | grep -aq ftyp || fail "the stream link does not play"
     code=$(fort room "small sky" | grep -o '#[A-Z0-9]*' | tr -d '#')
-    room=$(curl -fks -c /tmp/ana -H "Origin: $site" -H 'Content-Type: application/json' -d "{\"code\": \"$code\", \"name\": \"Ana\"}" "$site/api/enter" | field room)
-    film=$(curl -fks -b /tmp/ana "$site/api/rooms/$room/film" | field film src)
-    curl -fks -o /tmp/film.mp4 "$site$film"
+    room=$(web -f -c /tmp/ana -H "Origin: $site" -H 'Content-Type: application/json' -d "{\"code\": \"$code\", \"name\": \"Ana\"}" "$site/api/enter" | field room)
+    film=$(web -f -b /tmp/ana "$site/api/rooms/$room/film" | field film src)
+    web -f -o /tmp/film.mp4 "$site$film"
     ffprobe -v error -show_entries stream=codec_name,pix_fmt -of csv=p=0 /tmp/film.mp4
     ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/film.mp4 | grep -q h264 || fail "the film in the room is not H.264"
-    [ "$(curl -ks -o /dev/null -w '%{http_code}' "$site/api/library")" = 401 ] || fail "a stranger can see the library"
-    curl -s -o /dev/null -w 'plain http: %{http_code} to %{redirect_url}\n' "http${site#https}/api/library" | tee /dev/stderr | grep -q "301 to https" || fail "plain http is not sent on to https"
+    [ "$(web -o /dev/null -w '%{http_code}' "$site/api/library")" = 401 ] || fail "a stranger can see the library"
+    web -o /dev/null -w 'plain http: %{http_code} to %{redirect_url}\n' "http${site#https}/api/library" | tee /dev/stderr | grep -q "301 to https" || fail "plain http is not sent on to https"
     echo "It plays."
 }
 

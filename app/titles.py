@@ -55,7 +55,7 @@ _SEASON = re.compile(r"(?i)(?<![a-z0-9])(?:s(?P<s1>\d{1,2})(?:[ ._-]{0,3}s?(?P<s
 _TLD = r"(?:com|net|org|info|biz|tv|to|me|cc|ws|io|co|in|is|se|nl|ru|mx|am|ag|lt|li|la|ms|re|eu|xyz|site|club|life|world|pro|app|fun|top|vip|wtf|ninja|rocks|live|link|online|space|cat|lol|art|pw|sx|to|bz|re|unblock\w*)"
 _SITE = re.compile(
     r"(?i)[\[({【]\s*(?:https?://)?(?:www\s?[. ]\s?)?[\w-]{2,40}(?:\s?\.\s?[\w-]{2,20})?\s?\.\s?" + _TLD + r"\s*[\])}】]"   # [ site.com ]
-    r"|(?:https?://)?\bwww\s?[. ]\s?[\w-]{2,40}\s?[. ]\s?[a-z]{2,12}\b"                                                     # www.site.anything
+    r"|(?:https?://)?(?<![a-z0-9])www\s?[. ]\s?[\w-]{2,40}\s?[. ]\s?[a-z]{2,12}(?![a-z0-9])"                              # www.site.anything
     r"|\A\s*[\w-]{2,40}\." + _TLD + r"\s?(?:-{1,3}|_{1,3}|–|\s-)\s?(?=\S)")                                                 # site.com - Title
 _EDITION = re.compile(
     r"(?i)(?<=\w)[\s\[(,:-]+(?:the\s)?(?:(?:extended|theatrical|unrated|uncut|remastered|restored|criterion|ultimate|special|final|imax|"

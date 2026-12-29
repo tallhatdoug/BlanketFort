@@ -64,10 +64,13 @@ send() {
 inside() { on_server "/root/source/tests/server/inside.sh $1"; }
 
 say "A new server"; wait_for_it; on_server 'grep PRETTY /etc/os-release; uname -r'
-say "Set up as someone who is not root, with nothing chosen"; deploy --yes
+# Certificates come from Let's Encrypt's test service. It cannot reach this server, so the site
+# keeps its stand-in.
+TRY=(--acme https://acme-staging-v02.api.letsencrypt.org/directory)
+say "Set up as someone who is not root, with nothing chosen"; deploy --yes "${TRY[@]}"
 send; inside tests; inside evening
 say "A restart, which erases everything"; restart; inside empty
-say "Set up again, to keep things this time"; deploy --yes --persistent; send; inside evening
+say "Set up again, to keep things this time"; deploy --yes --persistent "${TRY[@]}"; send; inside evening
 say "A restart"; restart; inside back
 say "Upgrade"; deploy --yes; inside back
 say "Erase"; deploy --destroy --yes; inside gone

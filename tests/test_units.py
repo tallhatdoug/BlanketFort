@@ -115,6 +115,7 @@ class Titles(unittest.TestCase):
                 "The Long Day (1998) [1080p] [BluRay] [5.1] [YTS.MX]": "The Long Day (1998)",
                 "www.UIndex.org    -    The Long Day 1998 1080p WEB-DL DDP5 1 H 264-GRP": "The Long Day (1998)",
                 "[ www.Site.com ] - The.Long.Day.1998.DVDRip.XviD-GRP": "The Long Day (1998)",
+                "www.Site.com_-_The.Long.Day.1998.1080p.WEB.x265.10bit-GRP": "The Long Day (1998)",
                 "www.1Site.boo - The Long Day (1998) Tamil WEB-DL - 1080p - 2.8GB - ESub.mkv": "The Long Day (1998)",
                 "The.Long.Day.1998.REMASTERED.PROPER.1080p.BluRay.REMUX.AVC-GRP": "The Long Day (1998)",
                 "the_long_day_512kb.mp4": "The Long Day", "The.Long.Day.1998": "The Long Day (1998)",

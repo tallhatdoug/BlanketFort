@@ -5,7 +5,7 @@
 #
 #   tests/server/run.sh debian13          or ubuntu26.04, or debian12, which is upgraded first
 #
-# Needs qemu-system-x86, qemu-utils and 15 GB of disk space, and takes about 15 minutes with KVM.
+# Needs qemu-system-x86, qemu-utils, genisoimage and 15 GB of disk space, and takes about 15 minutes with KVM.
 # The torrents, their tracker and the person sharing them are all inside the virtual machine.
 set -euo pipefail
 
@@ -27,13 +27,12 @@ ssh-keygen -q -t ed25519 -N '' -f "$WORK/key"
 mkdir "$WORK/first"
 printf 'instance-id: test\nlocal-hostname: test\n' >"$WORK/first/meta-data"
 printf '#cloud-config\ndisable_root: false\nssh_authorized_keys: ["%s"]\n' "$(cat "$WORK/key.pub")" >"$WORK/first/user-data"
-: >"$WORK/first/vendor-data"
-python3 -m http.server -d "$WORK/first" --bind 127.0.0.1 8009 >/dev/null 2>&1 &
+genisoimage -quiet -volid cidata -joliet -rock -output "$WORK/first.iso" "$WORK/first"
 
 if [ -w /dev/kvm ]; then CPU=(-accel kvm -cpu host); else CPU=(-accel "tcg,thread=multi" -cpu max); fi
 qemu-system-x86_64 "${CPU[@]}" -smp 2 -m 3072 -display none -serial "file:$WORK/console" \
     -drive "file=$WORK/disk,if=virtio,cache=unsafe" -device virtio-rng-pci \
-    -smbios "type=1,serial=ds=nocloud;s=http://10.0.2.2:8009/" \
+    -drive "file=$WORK/first.iso,if=virtio,format=raw,readonly=on" \
     -netdev user,id=n,hostfwd=tcp:127.0.0.1:2209-:22 -device virtio-net-pci,netdev=n &
 
 export SSH_OPTIONS="-i $WORK/key -p 2209 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5"

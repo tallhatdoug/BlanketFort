@@ -84,6 +84,8 @@ Choose *Open a room*, or *Watch together* under a film, and send people the link
 
 Open the link in the phone's own browser. There is nothing to install. Upright, the film is on top and the chat below it.
 
+![The room on a phone: film on top, chat below, and the list of people with the address for a TV](docs/phone.jpg)
+
 ### On a TV
 
 - **Apple TV, AirPlay and Chromecast.** When there is one on your network, *TV* appears next to *Full screen*. Safari finds Apple TVs and other AirPlay screens, Chrome finds Chromecasts. Your phone or computer becomes the remote control. It keeps the TV in step with the room, give or take three seconds, and still has the chat. Subtitles stay behind on the phone. If you need them on the TV, mirror the phone's whole screen instead.

@@ -4,8 +4,8 @@ PartOf=blanketfort.target
 
 [Timer]
 OnBootSec=3min
-OnCalendar=*-*-* 03,15:20
-RandomizedDelaySec=1h
+OnCalendar=hourly
+RandomizedDelaySec=10min
 Persistent=yes
 
 [Install]

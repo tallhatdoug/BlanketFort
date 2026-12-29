@@ -4,7 +4,7 @@ This is a small amount of glue around python3-acme, the library certbot itself i
 Certbot 5.4 and later can request IP address certificates, but Debian 13 ships 4.0, which
 refuses. When Debian catches up, this file can be replaced by certbot.
 
-Run by a systemd timer twice a day. It does nothing until renewal is due.
+Run by a systemd timer every hour. It does nothing until renewal is due.
 """
 
 import datetime

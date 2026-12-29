@@ -273,6 +273,12 @@ def do_status(_options):
     sys.exit(1 if broken else 0)
 
 
+def do_domain(options):
+    if not options.name:
+        sys.exit(f"The site is at {site()}. To move it: sudo fort domain cinema.example.org")
+    os.execv(f"{HOME}/install.sh", ["install.sh", "--host", options.name])
+
+
 def do_logs(_options):
     os.execvp("journalctl", ["journalctl", "-f", "-n", "50", "-u", "blanketfort-*", "-u", "nginx"])
 
@@ -317,6 +323,8 @@ def main():
     action("public", do_public, "let anyone watch without a code, or stop that",
            (["state"], {"choices": ["on", "off"]}))
     action("passphrase", do_passphrase, "replace the host's passphrase and sign the host out everywhere")
+    action("domain", do_domain, "move the site to your own domain name",
+           (["name"], {"nargs": "?", "help": "for example cinema.example.org, or none to go back to the IP address"}))
     action("vpn", None, "send downloads through Mullvad, IVPN or a WireGuard file")
     action("logs", do_logs, "follow the logs")
     action("destroy", do_destroy, "erase everything Blanketfort put on this server",

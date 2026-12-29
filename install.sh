@@ -15,7 +15,8 @@ usage() {
     cat <<'TEXT'
 Options
 
-  --host NAME          domain or IP address people will open (default: this server's IP)
+  --host NAME          your domain name, or another address for this server
+                       (default: this server's IP address)
   --ephemeral          keep everything on an encrypted disk that a restart or
                        `sudo fort destroy` erases for good (default)
   --persistent         keep films and settings across restarts
@@ -82,16 +83,24 @@ for port in 80 443; do
     [ -z "$owner" ] || die "port $port is already used by $owner. Blanketfort needs a server of its own"
 done
 
-AGAIN=''
+AGAIN='' WAS=''
 if [ -f "$CONF" ] && [ -d "$STATE/library" ]; then
     AGAIN=1
     old() { sed -n "s/^$1=//p" "$CONF"; }
-    HOST=${HOST:-$(old HOST)}; ACME=$(old ACME_DIRECTORY)
+    WAS=$(old HOST); HOST=${HOST:-$WAS}; ACME=$(old ACME_DIRECTORY)
     [ -z "$MODE" ] || [ "$MODE" = "$(old MODE)" ] || die "this server is already set up as $(old MODE). Run \`sudo fort destroy\` first to change that"
     MODE=$(old MODE)
 fi
 
 # Questions
+
+APT=(apt-get -y -q -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
+if ! command -v python3 >/dev/null; then       # nearly every server image has it
+    quietly "${APT[@]}" update
+    quietly "${APT[@]}" install --no-install-recommends python3
+fi
+ASKING=''
+if [ -z "$YES" ] && { : </dev/tty; } 2>/dev/null; then ASKING=1; fi
 
 my_ip() {
     local ip outside
@@ -106,10 +115,35 @@ my_ip() {
     printf '%s' "$ip"
 }
 
-if [ -z "$AGAIN" ]; then
+domain() { python3 -I "$HERE/app/domain.py" "$@"; }
+
+if [ -z "$WAS" ] || [ "$HOST" != "$WAS" ]; then
     guess=$(my_ip)
-    if [ -z "$YES" ] && { : </dev/tty; } 2>/dev/null; then
-        [ -n "$HOST" ] || HOST=$(ask "Address people will open [${guess:-type a domain or IP}]: " "$guess")
+    question="Do you have a domain name for this server? Type it, or press Enter to use $guess: "
+    [ -n "$guess" ] || question="Which domain name or IP address will people open? "
+    while [ -z "$HOST" ] && [ -n "$ASKING" ]; do
+        typed=$(ask "$question" none)
+        case ${typed,,} in
+            none | no | n) HOST=$guess ;;
+            yes | y) question="Type it, for example cinema.example.org: " ;;
+            *) HOST=$(domain tidy "$typed"); [ -n "$HOST" ] || echo "\"$typed\" is not a complete domain name, such as cinema.example.org." ;;
+        esac
+    done
+    case ${HOST,,} in '' | none) HOST=$guess ;; esac
+    typed=$HOST; HOST=$(domain tidy "$typed")
+    [ -n "$HOST" ] || die "\"$typed\" is not a domain name or IP address"
+    if [[ $HOST =~ [a-z] && $HOST != *:* && -n $guess ]]; then
+        until domain check "$HOST" "$guess"; do
+            if [ -n "$ASKING" ]; then
+                [[ $(ask "Press Enter to check again, or type skip to go on without it: " again) == [Ss]* ]] || continue
+            fi
+            echo "Until the name leads here, the site has no proper certificate and browsers warn before opening it."
+            break
+        done
+    fi
+fi
+if [ -z "$AGAIN" ]; then
+    if [ -n "$ASKING" ]; then
         if [ -z "$MODE" ]; then
             answer=$(ask "Erase everything for good when this server restarts? [Y/n]: " y)
             case $answer in [Nn]*) MODE=persistent ;; *) MODE=ephemeral ;; esac
@@ -120,11 +154,9 @@ if [ -z "$AGAIN" ]; then
             ivpn) read -r -s -p "IVPN account ID (used once, not stored): " BLANKETFORT_VPN_ACCOUNT </dev/tty; echo ;;
         esac
     fi
-    HOST=${HOST:-$guess}; MODE=${MODE:-ephemeral}
+    MODE=${MODE:-ephemeral}
 fi
 VPN=${VPN:-none}
-[[ $HOST =~ ^[A-Za-z0-9.:-]+$ ]] || die "\"$HOST\" is not a domain name or IP address"
-HOST=${HOST,,}
 case $VPN in
     none) ;;
     mullvad | ivpn) [ -n "${BLANKETFORT_VPN_ACCOUNT:-}" ] || die "$VPN needs an account number" ;;
@@ -132,9 +164,6 @@ case $VPN in
 esac
 if [[ $HOST == *:* ]]; then URL_HOST="[$HOST]"; else URL_HOST=$HOST; fi
 if [[ $HOST == *:* || $HOST =~ ^[0-9.]+$ ]]; then IS_IP=1; else IS_IP=''; fi
-if [ -z "$IS_IP" ] && [ -n "${guess:-}" ] && ! getent ahosts "$HOST" | grep -qF "$guess "; then
-    echo "Note: $HOST does not point to this server ($guess) yet. Until it does, browsers will warn before opening it."
-fi
 if [ "$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)" -lt 1400 ]; then
     echo "Note: this server has less than 2 GB of memory. H.264 films are fine, but converting other formats may fail."
 fi
@@ -142,7 +171,6 @@ fi
 # Packages: all from the system's own archive, so ordinary security updates cover them
 
 step "1/6 Installing packages (a few minutes)"
-APT=(apt-get -y -q -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
 # A server that was created a minute ago is often still setting itself up.
 if command -v cloud-init >/dev/null; then timeout 300 cloud-init status --wait >>"$LOG" 2>&1 || true; fi
 if [ "$ID$VERSION_ID" = debian13 ]; then
@@ -396,13 +424,14 @@ done
 blanketfort status >>"$LOG" 2>&1 || { blanketfort status || true; die "something did not start"; }
 
 printf '\nBlanketfort is ready.\n\n  Open        https://%s\n' "$URL_HOST"
-[ -n "$AGAIN" ] || printf '  Passphrase  %s\n' "$(blanketfort passphrase)"
+if [ -z "$AGAIN" ]; then printf '  Passphrase  %s\n' "$(blanketfort passphrase)"
+elif [ "$HOST" != "$WAS" ]; then printf '\nEveryone signs in again at the new address. For a new passphrase: sudo fort passphrase\n'; fi
 if [ -z "$CERT" ]; then
     echo
     echo "Let's Encrypt did not issue a certificate, so browsers will warn before opening the site:"
     journalctl -u blanketfort-tls -o cat -n 20 --no-pager | grep "^Let's Encrypt" | tail -n 1 | sed 's/^/  /'
-    echo "  Check that ports 80 and 443 are open in your provider's firewall. It retries twice a day,"
-    echo "  or now with: sudo systemctl start blanketfort-tls"
+    echo "  Check that ports 80 and 443 are open in your provider's firewall. It tries again every"
+    echo "  hour, or now with: sudo systemctl start blanketfort-tls"
 fi
 echo
 [ "$MODE" = persistent ] || echo "A restart erases everything. So does: sudo fort destroy"

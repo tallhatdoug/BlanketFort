@@ -1,0 +1,35 @@
+# Sets Blanketfort up on an empty server and watches a film on it, for every change.
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian13, ubuntu26.04]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Let the virtual machine use the processor directly
+        run: sudo chmod 666 /dev/kvm || true
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils
+      - run: node --test tests/sync.test.mjs
+      - name: From an empty server to a film
+        run: tests/server/run.sh ${{ matrix.system }} 2>&1 | tee result.txt; exit "${PIPESTATUS[0]}"
+      - name: The end of it, on the summary page
+        if: always()
+        run: |
+          text=$(tail -n 60 result.txt | tail -c 6000 | tr -d '\r' | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::notice title=${{ matrix.system }}::$text"

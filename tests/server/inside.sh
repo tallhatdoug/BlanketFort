@@ -1,0 +1,93 @@
+#!/bin/bash
+# The part of run.sh that happens on the new server, as root.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+say() { printf '\n== %s\n' "$*"; }
+fail() { printf 'FAILED: %s\n' "$*"; exit 1; }
+field() { python3 -c 'import functools, json, sys
+print(functools.reduce(lambda part, key: part[key], sys.argv[1:], json.load(sys.stdin)))' "$@"; }
+
+tests() {
+    say "The other tests, with this system's own versions"
+    dpkg-query -W -f '${Package} ${Version}\n' ffmpeg nginx postgresql transmission-daemon python3 python3-psycopg python3-acme systemd
+    (cd ../.. && python3 -m unittest discover tests)
+}
+
+# Someone on the internet who shares two films. It is another network on the same machine.
+world() {
+    local films=/srv/world/films a b
+    [ ! -e /run/netns/world ] || return 0
+    ip netns add world
+    ip link add world0 type veth peer name world1 netns world
+    ip addr add 203.0.113.1/24 dev world0; ip link set world0 up
+    ip -n world addr add 203.0.113.2/24 dev world1; ip -n world link set world1 up; ip -n world link set lo up
+    a=$films/The.Long.Day.1998.1080p.BluRay.x264-GRP b=$films/www.Site.com_-_Small.Sky.2021.1080p.WEB.x265.10bit-GRP
+    if [ ! -d $films ]; then
+        mkdir -p "$a" "$b" /srv/world/added
+        local clip=(ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=640x360:rate=24:duration=20 -f lavfi -i sine=frequency=330:duration=20)
+        "${clip[@]}" -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac "$a/film.mkv"
+        "${clip[@]}" -c:v libx265 -preset ultrafast -x265-params log-level=none -pix_fmt yuv420p10le -c:a ac3 "$b/film.mkv"
+        printf '1\n00:00:01,000 --> 00:00:04,000\nGood evening.\n' >"$a/film.eng.srt"
+        echo "Visit our site" >"$a/READ ME.txt"
+        for film in "$a" "$b"; do python3 world.py make "$film" "/srv/world/added/$(basename "$film").torrent" http://203.0.113.2:6969/announce; done
+        cp -r /srv/world/added /srv/world/torrents
+    fi
+    mkdir -p /srv/world/config
+    printf '{"download_dir": "%s", "watch_dir_enabled": true, "watch_dir": "/srv/world/added", "rpc_enabled": false, "dht_enabled": false, "start_added_torrents": true}' "$films" >/srv/world/config/settings.json
+    systemd-run -q --unit=world-tracker -p NetworkNamespacePath=/run/netns/world python3 "$PWD/world.py" track 203.0.113.2
+    systemd-run -q --unit=world-seeder -p NetworkNamespacePath=/run/netns/world -p AppArmorProfile=unconfined \
+        transmission-daemon -f --config-dir /srv/world/config
+}
+
+evening() {
+    say "Is everything running?"; fort status
+    world
+    say "Two films from two torrents"
+    for torrent in /srv/world/torrents/*; do timeout 600 fort add "$torrent" --wait | tr '\r' '\n' | tail -n 1; done
+    fort list
+    fort list | grep -q 'The Long Day (1998)' || fail "the first film is missing"
+    fort list | grep -q 'Small Sky (2021)' || fail "the second film is missing"
+    watch_them
+}
+
+watch_them() {
+    local link site room code
+    say "Watching"
+    link=$(fort link "long day") site=${link%%/s/*}
+    curl -fks -r 0-99 "$link" | grep -aq ftyp || fail "the stream link does not play"
+    code=$(fort room "small sky" | grep -o '#[A-Z0-9]*' | tr -d '#')
+    room=$(curl -fks -c /tmp/ana -H "Origin: $site" -H 'Content-Type: application/json' -d "{\"code\": \"$code\", \"name\": \"Ana\"}" "$site/api/enter" | field room)
+    film=$(curl -fks -b /tmp/ana "$site/api/rooms/$room/film" | field film src)
+    curl -fks -o /tmp/film.mp4 "$site$film"
+    ffprobe -v error -show_entries stream=codec_name,pix_fmt -of csv=p=0 /tmp/film.mp4
+    ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/film.mp4 | grep -q h264 || fail "the film in the room is not H.264"
+    [ "$(curl -ks -o /dev/null -w '%{http_code}' "$site/api/library")" = 401 ] || fail "a stranger can see the library"
+    curl -s -o /dev/null -w 'plain http: %{http_code} to %{redirect_url}\n' "http${site#https}/api/library" | tee /dev/stderr | grep -q "301 to https" || fail "plain http is not sent on to https"
+    echo "It plays."
+}
+
+back() {
+    say "Is everything back?"
+    for _ in $(seq 60); do if fort status >/dev/null 2>&1; then break; fi; sleep 2; done
+    fort status
+    watch_them
+}
+
+empty() {
+    say "Is it empty?"
+    ! fort status || fail "it still runs"
+    [ -z "$(ls -A /srv/blanketfort 2>/dev/null)" ] || fail "something is left"
+}
+
+gone() {
+    say "What is left"
+    local left
+    left=$(ls -d /srv/blanketfort /opt/blanketfort /etc/blanketfort /run/blanketfort /var/lib/blanketfort.vault 2>/dev/null || true
+        find / -xdev -name '*blanketfort*' -not -path '/proc/*' -not -path '/root/source/*' 2>/dev/null || true
+        getent passwd | grep blanketfort || true; nft list tables | grep blanketfort || true; systemctl list-unit-files 'blanketfort*' --no-legend)
+    [ -z "$left" ] || fail "$left"
+    echo "Nothing."
+}
+
+"$1"

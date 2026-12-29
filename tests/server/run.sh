@@ -1,0 +1,74 @@
+#!/bin/bash
+# From an empty server to a film: starts a new Debian or Ubuntu in a virtual machine, sets
+# Blanketfort up on it with deploy.sh, lets it download two films from a torrent, watches them,
+# restarts it, and erases it again.
+#
+#   tests/server/run.sh debian13          or ubuntu26.04
+#
+# Needs qemu-system-x86, qemu-utils and 15 GB of disk space, and takes about 15 minutes with KVM.
+# The torrents, their tracker and the person sharing them are all inside the virtual machine.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+case ${1:-} in
+    debian13) IMAGE=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2; WHO=debian ;;
+    ubuntu26.04) IMAGE=https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img; WHO=ubuntu ;;
+    *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac
+
+WORK=$(mktemp -d)
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$WORK"' EXIT
+curl -fsSL --retry 3 -o "$WORK/image" "$IMAGE"
+qemu-img create -q -f qcow2 -b "$WORK/image" -F qcow2 "$WORK/disk" 25G
+ssh-keygen -q -t ed25519 -N '' -f "$WORK/key"
+
+# What a hosting provider would tell a new server
+mkdir "$WORK/first"
+printf 'instance-id: test\nlocal-hostname: test\n' >"$WORK/first/meta-data"
+printf '#cloud-config\ndisable_root: false\nssh_authorized_keys: ["%s"]\n' "$(cat "$WORK/key.pub")" >"$WORK/first/user-data"
+: >"$WORK/first/vendor-data"
+python3 -m http.server -d "$WORK/first" --bind 127.0.0.1 8009 >/dev/null 2>&1 &
+
+if [ -w /dev/kvm ]; then CPU=(-accel kvm -cpu host); else CPU=(-accel "tcg,thread=multi" -cpu max); fi
+qemu-system-x86_64 "${CPU[@]}" -smp 2 -m 3072 -display none -serial "file:$WORK/console" \
+    -drive "file=$WORK/disk,if=virtio,cache=unsafe" -device virtio-rng-pci \
+    -smbios "type=1,serial=ds=nocloud;s=http://10.0.2.2:8009/" \
+    -netdev user,id=n,hostfwd=tcp:127.0.0.1:2209-:22 -device virtio-net-pci,netdev=n &
+
+export SSH_OPTIONS="-i $WORK/key -p 2209 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5"
+read -r -a OPTIONS <<<"$SSH_OPTIONS"
+on_server() { ssh "${OPTIONS[@]}" root@127.0.0.1 "$@" </dev/null; }
+deploy() { "$HERE/../../deploy.sh" "$WHO@127.0.0.1" "$@" </dev/null; }
+say() { printf '\n######## %s\n\n' "$*"; }
+
+wait_for_it() {
+    for _ in $(seq 150); do
+        if on_server true 2>/dev/null; then return; fi
+        sleep 2
+    done
+    tail -n 40 "$WORK/console"; echo "The server does not answer."; exit 1
+}
+restart() {
+    local before; before=$(on_server cat /proc/sys/kernel/random/boot_id)
+    on_server 'systemctl reboot' || true
+    for _ in $(seq 150); do
+        if [ "$(on_server cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "$before")" != "$before" ]; then return; fi
+        sleep 2
+    done
+    tail -n 40 "$WORK/console"; echo "The server did not come back."; exit 1
+}
+send() {
+    on_server 'rm -rf /root/source && mkdir /root/source'
+    tar -C "$HERE/../.." --exclude=.git --exclude=docs -czf - . | ssh "${OPTIONS[@]}" root@127.0.0.1 'tar -xzf - -C /root/source'
+}
+inside() { on_server "/root/source/tests/server/inside.sh $1"; }
+
+say "A new server"; wait_for_it; on_server 'grep PRETTY /etc/os-release; uname -r'
+say "Set up as someone who is not root, with nothing chosen"; deploy --yes
+send; inside tests; inside evening
+say "A restart, which erases everything"; restart; inside empty
+say "Set up again, to keep things this time"; deploy --yes --persistent; send; inside evening
+say "A restart"; restart; inside back
+say "Upgrade"; deploy --yes; inside back
+say "Erase"; deploy --destroy --yes; inside gone
+say "All of it works on ${1}"

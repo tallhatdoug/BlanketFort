@@ -25,6 +25,7 @@ Options
   --yes                ask nothing; use defaults for anything not given
   --acme URL           another certificate service, for example Let's Encrypt's test server
   --no-firewall        do not block other incoming ports on this server
+  --upgrade-debian     turn Debian 12 into Debian 13 first, without asking
   --anyway             go ahead on another system, or on what looks like someone's own computer
 
 A Mullvad or IVPN account number is asked for when needed. With --yes, pass it in the
@@ -42,7 +43,7 @@ ask() { local reply; read -r -p "$1" reply </dev/tty; printf '%s' "${reply:-$2}"
 
 # Options
 
-HOST='' MODE='' VPN='' COUNTRY='' YES='' FIREWALL=1 ANYWAY=''
+HOST='' MODE='' VPN='' COUNTRY='' YES='' FIREWALL=1 ANYWAY='' UPGRADE=''
 while [ $# -gt 0 ]; do
     case $1 in
         --host) HOST=${2:?--host needs a value}; shift ;;
@@ -54,6 +55,7 @@ while [ $# -gt 0 ]; do
         --yes) YES=1 ;;
         --no-firewall) FIREWALL='' ;;
         --anyway) ANYWAY=1 ;;
+        --upgrade-debian) UPGRADE=1 ;;
         -h | --help) usage; exit ;;
         *) usage >&2; die "there is no option \"$1\"" ;;
     esac
@@ -66,10 +68,38 @@ done
 [ -d /run/systemd/system ] || die "this server does not use systemd"
 # shellcheck disable=SC1091
 . /etc/os-release
+ASKING=''
+if [ -z "$YES" ] && { : </dev/tty; } 2>/dev/null; then ASKING=1; fi
+
+# Debian 12's Transmission, nginx and certificate library are too old, and --anyway cannot change
+# that. Many providers offer nothing newer, but Debian can be upgraded in place.
+UPGRADING=/var/lib/blanketfort-upgrading
+if [ "${ID:-}${VERSION_ID:-}" = debian12 ] || [ -e "$UPGRADING" ]; then
+    if [ -z "$UPGRADE" ] && [ -n "$ASKING" ]; then
+        echo "This server runs Debian 12, which is too old for Blanketfort. It can be upgraded to Debian 13 now."
+        echo "That takes 5 to 15 minutes and ends with a restart. Only do this on a server with nothing on it that"
+        echo "you would miss. An unfinished Blanketfort is erased first."
+        case $(ask "Upgrade to Debian 13? [y/N]: " n) in [Yy]*) UPGRADE=1 ;; esac
+    fi
+    [ -n "$UPGRADE" ] || die "Blanketfort needs Debian 13 or Ubuntu 26.04. Nothing was changed. To upgrade this server first, add --upgrade-debian"
+    [ "$(df --output=avail -B1 / | tail -n 1)" -gt $((2 * 1024 ** 3)) ] || [ -e /etc/blanketfort ] || die "upgrading Debian needs at least 2 GB of free disk space"
+    if [ -e /etc/blanketfort ] || [ -e /opt/blanketfort ]; then
+        "$HERE/system/destroy.sh" --yes || die "the unfinished Blanketfort could not be erased. Restart the server and run this again"
+    fi
+    : >"$LOG"; chmod 600 "$LOG"
+    touch "$UPGRADING"
+    step "Upgrading to Debian 13 (5 to 15 minutes). It goes on even if you lose the connection"
+    setsid "$HERE/system/debian13.sh" >>"$LOG" 2>&1 </dev/null &
+    wait $! || die "the upgrade did not finish. Run this again to carry on. The details are at the end of $LOG"
+    rm "$UPGRADING"
+    echo "This server now runs Debian 13 and restarts in a few seconds. Give it a minute, then run the same command again."
+    systemd-run --quiet --on-active=5 systemctl reboot
+    exit
+fi
 if [ -z "$ANYWAY" ]; then
     case ${ID:-}${VERSION_ID:-} in
         debian13 | ubuntu26.04) ;;
-        *) die "this server runs ${PRETTY_NAME:-an unknown system}. Pick Debian 13 or Ubuntu 26.04 when you create it. To try here regardless, add --anyway" ;;
+        *) die "this server runs ${PRETTY_NAME:-an unknown system}. Pick Debian 13 or Ubuntu 26.04 when you create it. Debian 12 also works, because it can be upgraded. To try here regardless, add --anyway" ;;
     esac
     # Blanketfort takes over the web ports and the firewall, and downloads files from strangers.
     if compgen -G '/sys/class/power_supply/BAT*' >/dev/null || systemctl is-active -q display-manager.service; then
@@ -99,8 +129,6 @@ if ! command -v python3 >/dev/null; then       # nearly every server image has i
     quietly "${APT[@]}" update
     quietly "${APT[@]}" install --no-install-recommends python3
 fi
-ASKING=''
-if [ -z "$YES" ] && { : </dev/tty; } 2>/dev/null; then ASKING=1; fi
 
 vpn_account() {          # it is as good as a password, so it does not show
     local what
@@ -213,6 +241,10 @@ quietly "${APT[@]}" install --no-install-recommends \
     nginx postgresql ffmpeg transmission-daemon wireguard-tools nftables cryptsetup-bin dmsetup openssl \
     python3 python3-psycopg python3-psycopg-pool python3-acme python3-josepy python3-cryptography \
     iproute2 iputils-ping ca-certificates unattended-upgrades
+at_least() { dpkg --compare-versions "$(dpkg-query -W -f '${Version}' "$1")" ge "$2" || die "this system's $1 is too old. Blanketfort needs $2 or newer"; }
+at_least nginx 1.25.1
+at_least transmission-daemon 4.1.0~
+at_least python3-acme 4.0
 version=$(dpkg-query -W -f '${Version}' transmission-daemon)
 if dpkg --compare-versions "$version" lt 4.1.5 && ! zcat -f /usr/share/doc/transmission-daemon/changelog.Debian.gz | grep -q CVE-2026-149681; then
     echo "    Note: this system has not patched Transmission against CVE-2026-149681 yet. A hostile"

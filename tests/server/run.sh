@@ -3,7 +3,7 @@
 # Blanketfort up on it with deploy.sh, lets it download two films from a torrent, watches them,
 # restarts it, and erases it again.
 #
-#   tests/server/run.sh debian13          or ubuntu26.04
+#   tests/server/run.sh debian13          or ubuntu26.04, or debian12, which is upgraded first
 #
 # Needs qemu-system-x86, qemu-utils and 15 GB of disk space, and takes about 15 minutes with KVM.
 # The torrents, their tracker and the person sharing them are all inside the virtual machine.
@@ -11,6 +11,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 case ${1:-} in
+    debian12) IMAGE=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2; WHO=debian ;;
     debian13) IMAGE=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2; WHO=debian ;;
     ubuntu26.04) IMAGE=https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img; WHO=ubuntu ;;
     *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
@@ -48,9 +49,9 @@ wait_for_it() {
     done
     tail -n 40 "$WORK/console"; echo "The server does not answer."; exit 1
 }
-restart() {
+restart() {          # with anything given, that is what restarts it
     local before; before=$(on_server cat /proc/sys/kernel/random/boot_id)
-    on_server 'systemctl reboot' || true
+    if [ $# -gt 0 ]; then "$@"; else on_server 'systemctl reboot' || true; fi
     for _ in $(seq 150); do
         if [ "$(on_server cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "$before")" != "$before" ]; then return; fi
         sleep 2
@@ -67,6 +68,18 @@ say "A new server"; wait_for_it; on_server 'grep PRETTY /etc/os-release; uname -
 # Certificates come from Let's Encrypt's test service. It cannot reach this server, so the site
 # keeps its stand-in.
 TRY=(--acme https://acme-staging-v02.api.letsencrypt.org/directory)
+if [ "$1" = debian12 ]; then
+    say "An older version of Blanketfort that gave up halfway"
+    if git -C "$HERE" cat-file -e b960b8a 2>/dev/null; then
+        mkdir "$WORK/older"; git -C "$HERE/../.." archive b960b8a | tar -x -C "$WORK/older"
+        "$WORK/older/deploy.sh" "$WHO@127.0.0.1" --yes --anyway "${TRY[@]}" </dev/null && exit 1
+        on_server 'tail -n 3 /var/log/blanketfort-install.log; ls /srv/blanketfort'
+    fi
+    say "Debian 12 is refused, then upgraded"
+    if deploy --yes --anyway "${TRY[@]}"; then echo "It should have said no."; exit 1; fi
+    restart deploy --yes --upgrade-debian
+    on_server 'grep PRETTY /etc/os-release; uname -r; systemctl --failed --no-legend; ls /etc/postgresql; grep -q "^VERSION_ID=\"13\"" /etc/os-release'
+fi
 say "Set up as someone who is not root, with nothing chosen"; deploy --yes "${TRY[@]}"
 send; inside tests; inside evening
 say "A restart, which erases everything"; restart; inside empty

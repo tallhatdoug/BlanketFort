@@ -120,24 +120,30 @@ WireGuard is created in the server's normal network and then moved into a separa
 
 ## What was tested
 
-The whole install was run on a virtual server with a real kernel, systemd and AppArmor, using **Ubuntu 26.04**. **Debian 13 itself has not been tried**, because its package servers could not be reached from the test machine. It has the same packages under the same names, in slightly older versions. The converter was tested with ffmpeg 6.1 and 8.0, which sit either side of Debian's 7.1.
+**Every change is tested from start to finish on new virtual servers with Debian 13 and Ubuntu 26.04.** GitHub runs `tests/server/run.sh` for that. It sets the server up over SSH as someone who is not root, downloads two films from torrents, one of which has to be converted, and watches them in a room. It restarts the server, finds it empty, sets it up again to keep things, restarts, upgrades, and erases it without a trace.
+
+Everything below was tried separately, mostly on Ubuntu 26.04. It is not repeated for every change.
 
 | Tested | How |
 |---|---|
 | Setup | On a pristine server: `./deploy.sh` and three presses of Enter. Also from another machine over SSH, as root and as a sudo user, with a domain name, as an upgrade from the previous version with films and an open room, and again after an ephemeral restart |
+| Domain names | Typed in several ways, with no record yet, the wrong address and a stray IPv6 record, each put right while setup was waiting. All the while, the ordinary resolver kept saying that the name did not exist. Moving a running site from one name to another, and back to the IP address |
 | Erase and restart | `--destroy` left no files, users, services or rules behind. Persistent mode came back complete after a restart. Ephemeral mode came back empty, and the place on the raw disk where a film had been held only encrypted data |
 | Torrents | Real downloads from a local tracker and seeder: magnet, `.torrent` file and web address |
 | Choosing files | A film with extras, season packs, two seasons in folders, an 800-episode show, and hostile file lists. On a nearly full disk, on desktop and phone screens, from the command line, and with nobody there to answer |
+| Kinds of files | 46, from XviD, DVD and phone videos to 4K HDR10, HLG, AV1 and VP9, with a dozen kinds of sound, on ffmpeg 8.0. The unit tests also ran on 6.1 and Debian's 7.1. Among them were interlaced and cut-off files, sound that goes on after the picture, and recordings that do not know their own length |
 | Titles | 1,014 real release names from the test collection of [guessit](https://github.com/guessit-io/guessit). 842 gave the title it expects and, for films, the year. Most of the others are readable too, and differ in details such as keeping *Part III* or a second title |
 | Subtitles | Inside the file and beside it, `.srt` and `.ass`, in UTF-8, UTF-16, Western and Cyrillic code pages, with adverts, watermarks, drawings and scripts in them |
 | Hostile input | Renamed programs, noise, playlists, half files, path escapes, broken names, scripts as titles and chat messages |
 | Sandboxes | A probe ran inside each one and tried networks, keys, files, sockets and SQL |
-| Permissions | 131 requests as a stranger, library guest, viewer, moderator and removed person, including every action above their role |
+| Permissions | 176 requests as a stranger, library guest, viewer, moderator and removed person, including every action above their role, and every way to change or outlive the address of a film |
 | Rooms | Up to six people at once on screens from phone to desktop size, usually within 0.15 s of each other, one of them on a slow link with 180 ms of delay. Chrome, WebKitGTK (Safari's engine) and a Firefox-based browser together chatted, voted, got promoted and stayed within 0.02 s |
-| Intermissions | With the host gone and only viewers left, with someone joining in the middle, and with the whole server restarted during one. Afterwards everyone was back in step within 0.05 s, in Chrome, WebKitGTK and a Firefox-based browser. Every control was tried by the host or a moderator, on screens from 360 to 1,360 pixels wide |
+| Intermissions | With the host gone and only viewers left, with someone joining in the middle, and with the whole server restarted during one. Afterwards everyone was back in step within 0.06 s, in Chrome, WebKitGTK and a Firefox-based browser. Every control was tried by the host or a moderator, on screens from 360 to 1,360 pixels wide |
+| TVs | Only a pretend one, inside a browser: slow to jump and vague about where it is. It was found and lost, connected, paused, and moved by the host twice in a row. A page on another website, which is what a Chromecast is, played a film's address and could use nothing else. An address that ran out was replaced by itself |
 | Load | 150 people in one room. Chat at ten messages a second reached everyone in about 10 ms and used 10% of one core. This measured the web app, not the video traffic |
 | Failures | The website, database and web app were all restarted in the middle of a film. Everyone was back in step within seconds, with the chat intact |
+| Database | PostgreSQL 17 and 18, with the Python driver in 3.2.6 and 3.3 |
 | VPN | A stand-in for the Mullvad and IVPN services, with packet captures and counters. The tunnel was cut and its service killed in the middle of downloads, and the server was restarted. No download traffic left outside the tunnel |
-| Certificates | Let's Encrypt's own test server, Pebble: IP address, domain and renewal |
+| Certificates | Let's Encrypt's own test server, Pebble: IP address, domain and renewal. The live service accepted the request as well, but it could not reach the test server to finish |
 
-**Not tested:** Debian 13, real Mullvad or IVPN accounts, the live Let's Encrypt service, and real iPhones, Android phones and TVs. How the page behaves with a phone's own keyboard open was only simulated. The VPN requests follow the source code of [Mullvad's](https://github.com/mullvad/mullvadvpn-app) and [IVPN's](https://github.com/ivpn/desktop-app) own apps. If either has changed, a WireGuard file from the provider's website works without them.
+**Not tested:** real Mullvad or IVPN accounts, a certificate from the live Let's Encrypt service, and real iPhones, Android phones, Apple TVs, Chromecasts and TV browsers. How the page behaves with a phone's own keyboard open was only simulated. The VPN requests follow the source code of [Mullvad's](https://github.com/mullvad/mullvadvpn-app) and [IVPN's](https://github.com/ivpn/desktop-app) own apps. If either has changed, a WireGuard file from the provider's website works without them.

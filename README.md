@@ -6,7 +6,7 @@ Your own computer never touches the downloaded files. The server that does can b
 
 ![A film on the left, the chat on the right, and a countdown to the intermission](docs/room.jpg)
 
-> **This is new.** It has been tested from start to finish on Ubuntu 26.04. Debian 13, real VPN accounts and real TVs have not been tried yet. [What was tested](DESIGN.md#what-was-tested)
+> **This is new.** Every change is tested on empty Debian 13 and Ubuntu 26.04 servers, from setup to a film on the screen. Real VPN accounts and real TVs have not been tried yet. [What was tested](DESIGN.md#what-was-tested)
 
 ## Set it up
 
@@ -170,6 +170,7 @@ Security updates install themselves every day, and the programs they touch are r
 ```
 python3 -m unittest discover tests     needs ffmpeg and python3-psycopg for some of them
 node --test tests/sync.test.mjs
+tests/server/run.sh debian13           an empty server in a virtual machine, from setup to a film
 ```
 
 [DESIGN.md](DESIGN.md) explains how it is built, why, what it defends against, and what has and has not been tested.

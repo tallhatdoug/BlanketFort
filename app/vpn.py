@@ -37,6 +37,7 @@ MULLVAD = os.environ.get("BLANKETFORT_MULLVAD_API", "https://api.mullvad.net")
 IVPN = os.environ.get("BLANKETFORT_IVPN_API", "https://api.ivpn.net")
 QUIET_SECONDS = 180        # WireGuard renews its handshake every two minutes or so
 KEEP_SERVERS = 8
+NOT_YET = 3                # what `fort vpn setup` exits with when the tunnel is slow to connect
 
 
 class Problem(Exception):
@@ -118,7 +119,10 @@ def setup_ivpn(account):
     request = {"username": account, "force": False, "wg_public_key": public}
     session = fetch(f"{IVPN}/v5/session/new", request)
     if session.get("status") == 70011:
-        request["confirmation"] = input("IVPN two-factor code: ").strip()
+        try:
+            request["confirmation"] = input("IVPN two-factor code: ").strip()
+        except EOFError:
+            raise Problem("IVPN wants a two-factor code, and there is nobody here to type it") from None
         session = fetch(f"{IVPN}/v5/session/new", request)
     if session.get("status") != 200 or not session.get("wireguard", {}).get("ip_address"):
         raise Problem(f"IVPN said: {session.get('message') or session.get('status')}. You can also "
@@ -362,6 +366,10 @@ def do_setup(options):
         tunnel = setup_ivpn(secret("IVPN account ID: "))
     else:
         tunnel = setup_file(options.provider)
+    if tunnel["provider"] == "ivpn" and not options.country:
+        # https://www.ivpn.net/knowledgebase/general/do-you-allow-p2p-or-bittorrent-or-torrents-downloading/
+        print("Leaving out IVPN's servers in the USA. IVPN asks people not to use those for torrents.")
+        tunnel["servers"] = [server for server in tunnel["servers"] if server["country"] != "us"]
     if tunnel["provider"] != "file":
         print("Finding the closest servers...")
         tunnel["servers"] = nearest(tunnel["servers"], options.country)
@@ -375,8 +383,9 @@ def do_setup(options):
     sh("systemctl", "restart", "blanketfort-vpn.service")
     sh("systemctl", "restart", "blanketfort-torrent.service")
     if not wait_until_up(45):
-        raise Problem("the tunnel is set up but has not connected yet. Downloads stay paused until it "
-                      "does. Check again with: sudo fort vpn status")
+        print("The VPN is set up but has not connected yet. Downloads wait until it does. "
+              "Check again with: sudo fort vpn status")
+        sys.exit(NOT_YET)
     do_status(options)
 
 

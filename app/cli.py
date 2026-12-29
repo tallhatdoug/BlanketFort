@@ -181,6 +181,7 @@ def do_list(_options):
 def do_rename(options):
     film = pick(films(), options.film)
     api("POST", f"/api/media/{film['id']}/rename", {"title": options.title})
+    print(f"{film['title']} is now called {options.title}.")
 
 
 def do_remove(options):

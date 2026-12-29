@@ -102,6 +102,12 @@ fi
 ASKING=''
 if [ -z "$YES" ] && { : </dev/tty; } 2>/dev/null; then ASKING=1; fi
 
+vpn_account() {          # it is as good as a password, so it does not show
+    local what
+    case $VPN in mullvad) what="Mullvad account number" ;; ivpn) what="IVPN account ID" ;; *) return 0 ;; esac
+    read -r -s -p "$what (hidden while you type, used once, not stored): " BLANKETFORT_VPN_ACCOUNT </dev/tty; echo
+}
+
 my_ip() {
     local ip outside
     ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
@@ -149,10 +155,7 @@ if [ -z "$AGAIN" ]; then
             case $answer in [Nn]*) MODE=persistent ;; *) MODE=ephemeral ;; esac
         fi
         [ -n "$VPN" ] || VPN=$(ask "VPN for downloads: none, mullvad, ivpn or a WireGuard file [none]: " none)
-        case $VPN in
-            mullvad) read -r -s -p "Mullvad account number (used once, not stored): " BLANKETFORT_VPN_ACCOUNT </dev/tty; echo ;;
-            ivpn) read -r -s -p "IVPN account ID (used once, not stored): " BLANKETFORT_VPN_ACCOUNT </dev/tty; echo ;;
-        esac
+        [ -n "${BLANKETFORT_VPN_ACCOUNT:-}" ] || vpn_account
     fi
     MODE=${MODE:-ephemeral}
 fi
@@ -272,7 +275,7 @@ elif [ -f "$LOGS" ]; then                                    # it was ephemeral 
     rm "$LOGS"
     systemctl restart systemd-journald
 fi
-[ -n "$AGAIN" ] || [ "$(df --output=avail -B1 "$(dirname "$STATE")" | tail -n 1)" -gt $((3 * 1024 ** 3)) ] || die "this server needs at least 3 GB of free disk space, and room for twice your largest film"
+[ -n "$AGAIN" ] || [ "$MODE" = ephemeral ] || [ "$(df --output=avail -B1 "$(dirname "$STATE")" | tail -n 1)" -gt $((3 * 1024 ** 3)) ] || die "this server needs at least 3 GB of free disk space, and room for twice your largest film"
 install -d -m 755 "$STATE"
 install -d -o blanketfort-torrent -g blanketfort-media -m 2770 "$STATE/incoming"
 install -d -o blanketfort-torrent -g blanketfort-torrent -m 700 "$STATE/torrent"
@@ -285,7 +288,7 @@ install -d -o blanketfort-tls -g blanketfort-tls -m 700 "$STATE/tls"
 if [ "$HERE" != /opt/blanketfort ]; then
     rm -rf /opt/blanketfort
     install -d -m 755 /opt/blanketfort
-    cp -r "$HERE"/{app,static,system,blanketfort,deploy.sh,install.sh,README.md,DESIGN.md} /opt/blanketfort/
+    cp -r "$HERE"/{app,static,system,blanketfort,deploy.sh,install.sh,README.md,DESIGN.md,LICENSE.md} /opt/blanketfort/
 fi
 rm -rf /opt/blanketfort/app/__pycache__
 chown -R root:root /opt/blanketfort
@@ -388,11 +391,21 @@ rm -f /etc/nginx/sites-enabled/default
 # restarted in ephemeral mode stays quiet instead of starting up half-empty.
 install -d -o blanketfort-worker -g www-data -m 750 "$STATE/library"
 
-if [ "$VPN" != none ]; then
+# Whoever asked for a VPN must never end up without one by accident. If this stops here, the next
+# run starts over and asks again.
+[ -n "$AGAIN" ] || trap 'rmdir "$STATE/library" 2>/dev/null || true' EXIT
+while [ "$VPN" != none ]; do
+    code=0
     export BLANKETFORT_VPN_ACCOUNT=${BLANKETFORT_VPN_ACCOUNT:-}
-    blanketfort vpn setup "$VPN" ${COUNTRY:+--country "$COUNTRY"} </dev/null ||
-        die "the VPN was not set up, so nothing was started. Run this again to retry, or choose --vpn none"
-fi
+    blanketfort vpn setup "$VPN" ${COUNTRY:+--country "$COUNTRY"} <"$([ -n "$ASKING" ] && echo /dev/tty || echo /dev/null)" || code=$?
+    case $code in 0 | 3) break ;; esac          # 3: it is set up, and downloads wait until it connects
+    [ -n "$ASKING" ] || die "the VPN was not set up, so nothing was started. Run this again to retry, or choose --vpn none"
+    case $(ask "Press Enter to try again, or type none to go on without a VPN: " again) in
+        [Nn]*) VPN=none ;;
+        *) vpn_account ;;
+    esac
+done
+trap - EXIT
 quietly systemctl restart "postgresql@$PG-blanketfort.service"
 quietly systemctl start blanketfort.target
 quietly systemctl restart blanketfort-torrent.service blanketfort-web.service blanketfort-worker.service

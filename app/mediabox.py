@@ -63,8 +63,22 @@ def probe(path):
     if done.returncode or not info.get("streams"):
         reason = done.stderr.decode("utf-8", "replace").strip().splitlines()
         print("probe failed:", reason[-3:], file=sys.stderr)
+        left_out = re.search(r"Codec \((\w+)\) not on whitelist", " ".join(reason))
+        if left_out:
+            raise Problem(f"This is stored as {left_out[1]}, a format that is not supported here.")
         raise Problem("This is not a video file we can read, whatever its name says.")
+    if not number(info.setdefault("format", {}).get("duration")):
+        info["format"]["duration"] = measure(path)
     return info
+
+
+def measure(path):
+    """The length of a file that does not say, such as a recording that was interrupted. This
+    has to read all of it."""
+    done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-nostats", "-progress", "pipe:1", *GUARD, "-i", f"file:{path}",
+                           "-map", "0:v:0", "-c", "copy", "-f", "null", "-"], capture_output=True, timeout=3600, check=False)
+    times = re.findall(rb"out_time_us=(\d+)", done.stdout)
+    return int(times[-1]) / 1e6 if times else 0
 
 
 def frame_rate(stream):
@@ -85,6 +99,13 @@ def make_plan(info, settings):
     duration = number(info.get("format", {}).get("duration")) or number(video.get("duration"))
     if duration < 1 or not 16 <= width <= 8192 or not 16 <= height <= 8192:
         raise Problem("This file has no usable length or picture size.")
+
+    # Dolby Vision comes in kinds that ordinary players understand as well, and one that they do
+    # not. Converted without Dolby's own mathematics, that one turns out green and purple.
+    if any("dv_profile" in extra and not number(extra.get("dv_bl_signal_compatibility_id"))
+           for extra in video.get("side_data_list", [])):
+        raise Problem("This version only has Dolby Vision colours, which cannot be converted here. "
+                      "Look for one that also says HDR10, HDR or SDR.")
 
     rate = number(info.get("format", {}).get("bit_rate")) / 1e6
     interlaced = video.get("field_order") in ("tt", "bb", "tb", "bt")
@@ -198,10 +219,13 @@ def check_result(target, plan):
     if abs(length - plan["duration"]) > max(3, plan["duration"] * 0.02):
         raise Problem("The converted file is shorter than the original, so the original is "
                       "probably damaged.")
+    shown = min(length, number(info["streams"][0].get("duration")) or length)
+    if length - shown > max(30, length * 0.05):        # a little more sound than picture is normal
+        raise Problem("The picture stops long before the sound does, so the original is probably damaged.")
     for moment, picture in ((0.12, "poster.jpg"), (0.92, "tail.jpg")):
         path = os.path.join(os.path.dirname(target), picture)
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *GUARD,
-                        "-ss", f"{length * moment:.2f}", "-i", f"file:{target}", "-frames:v", "1",
+                        "-ss", f"{shown * moment:.2f}", "-i", f"file:{target}", "-frames:v", "1",
                         "-vf", "scale=640:-2", "-q:v", "4", "-update", "1", f"file:{path}"],
                        timeout=300, check=False, stderr=subprocess.DEVNULL)
         if not os.path.exists(path):

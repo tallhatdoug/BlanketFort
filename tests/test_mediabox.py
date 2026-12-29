@@ -125,6 +125,35 @@ class Mediabox(unittest.TestCase):
         self.make("p.mkv", *PICTURE, *SOUND, *H264, "-c:a", "ac3")
         self.assertEqual(self.run_box("p.mkv", only_quick=True)["method"], "copied", self.log)
 
+    def test_sound_that_goes_on_for_longer(self):
+        self.make("k.mkv", *PICTURE, "-itsoffset", "3", *SOUND, *H264, "-c:a", "ac3")
+        self.assertEqual(self.run_box("k.mkv")["method"], "copied", self.log)
+        self.make("k2.mkv", *PICTURE, "-f", "lavfi", "-i", "anullsrc=d=60", *H264, "-c:a", "ac3")
+        self.assertIn("stops long before", self.run_box("k2.mkv"))
+
+    def test_a_recording_that_does_not_know_its_length(self):
+        with open(self.path("l.mkv"), "wb") as handle:
+            subprocess.run(["ffmpeg", "-v", "error", *PICTURE, *SOUND, *H264, "-c:a", "aac", "-f", "matroska", "-live", "1", "pipe:1"],
+                           stdout=handle, check=True)
+        self.assertAlmostEqual(self.run_box("l.mkv")["duration"], 8, delta=0.3)
+
+    def test_a_real_format_that_is_left_out_is_named(self):
+        self.make("m.mov", *PICTURE, "-c:v", "prores_ks")
+        self.assertIn("stored as prores", self.run_box("m.mov"))
+
+    def test_dolby_vision_that_nothing_else_understands(self):
+        sys.path.insert(0, os.path.join(ROOT, "app"))
+        import mediabox
+        video = {"index": 0, "codec_type": "video", "codec_name": "hevc", "width": 3840, "height": 2160, "pix_fmt": "yuv420p10le"}
+        for profile, compatible, fine in ((5, 0, False), (8, 1, True), (7, 6, True), (8, 4, True)):
+            info = {"format": {"duration": "60"}, "streams": [{**video, "side_data_list": [
+                {"side_data_type": "DOVI configuration record", "dv_profile": profile, "dv_bl_signal_compatibility_id": compatible}]}]}
+            if fine:
+                mediabox.make_plan(info, {})
+            else:
+                with self.assertRaises(mediabox.Problem):
+                    mediabox.make_plan(info, {})
+
     def test_quiet_moments_for_an_intermission(self):
         self.make("i.mkv", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12:duration=60", "-f", "lavfi", "-i",
                   "sine=frequency=440:duration=60", "-af", "volume=0:enable='between(t,26,27)+between(t,31,34)+between(t,50,59)'",

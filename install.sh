@@ -38,7 +38,14 @@ TEXT
 
 die() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
 step() { printf '%s\n' "$*"; printf '\n=== %s\n' "$*" >>"$LOG"; }
-quietly() { "$@" >>"$LOG" 2>&1 || die "\"$1\" failed. The details are at the end of $LOG"; }
+quietly() {
+    "$@" >>"$LOG" 2>&1 && return
+    printf '\nThe last lines of %s:\n' "$LOG" >&2; tail -n 12 "$LOG" | sed 's/^/    /' >&2
+    if journalctl -k --since -10min --no-pager 2>/dev/null | grep -q 'Out of memory: Killed'; then
+        die "this server ran out of memory. Blanketfort needs 2 GB"
+    fi
+    die "\"$1\" failed. The lines above say why. All of it is in $LOG"
+}
 ask() { local reply; read -r -p "$1" reply </dev/tty; printf '%s' "${reply:-$2}"; }
 
 # Options
@@ -239,6 +246,7 @@ EOF
 Unattended-Upgrade::Origins-Pattern:: "origin=Debian Backports,codename=trixie-backports";
 EOF
 fi
+dpkg --configure -a >>"$LOG" 2>&1 || true        # finishes an installation that was cut off
 for wait in 5 10 20 40 0; do        # strict at first, so that a hiccup is tried again
     ! "${APT[@]}" -o APT::Update::Error-Mode=any update >>"$LOG" 2>&1 || break
     [ "$wait" = 0 ] && quietly "${APT[@]}" update

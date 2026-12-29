@@ -87,7 +87,9 @@ gone() {
     local left
     left=$(ls -d /srv/blanketfort /opt/blanketfort /etc/blanketfort /run/blanketfort /var/lib/blanketfort.vault 2>/dev/null || true
         find / -xdev -name '*blanketfort*' -not -path '/proc/*' -not -path '/root/source/*' 2>/dev/null || true
-        getent passwd | grep blanketfort || true; nft list tables | grep blanketfort || true; systemctl list-unit-files 'blanketfort*' --no-legend)
+        getent passwd | grep blanketfort || true
+        nft list tables | grep blanketfort || true
+        systemctl list-unit-files 'blanketfort*' --no-legend || true)
     [ -z "$left" ] || fail "$left"
     echo "Nothing."
 }

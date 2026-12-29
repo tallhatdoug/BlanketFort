@@ -134,13 +134,13 @@ function details(film) {
 }
 
 // The buttons for a whole show, and at the end of a season for that.
-function showActions(some, kind) {
+function showActions(some, kind, name) {
   const ids = () => some().map((film) => film.id);
   const remove = (words) => sure(el("button.also.grave", { type: "button" }, words), "Remove for good?", act(async () => {
     await api("POST", "/api/shows/remove", { ids: ids() });
     await refresh();
   }));
-  if (kind === "season") return inCharge() && el("div.acts", {}, remove("Remove season"));
+  if (kind === "season") return inCharge() && el("div.acts", {}, remove("Remove " + name.toLowerCase()));
   return el("div.acts", {},
     el("button.also", { type: "button", onclick: () => { location.href = "/watch#" + anyOf(some()).id + "+random"; } }, "Random episode"),
     inCharge() && el("button.also", { type: "button", onclick: (event) => rename(event.target, some()[0].show,

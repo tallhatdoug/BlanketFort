@@ -3,7 +3,7 @@
 
 import { el, keep, put } from "/static/common.js";
 
-const episodes = (n) => (n === 1 ? "1 episode" : n + " episodes");
+const episodes = (n, what) => n + (what === "Extras" ? " video" : " episode") + (n === 1 ? "" : "s");
 const aside = (film) => film.season === "Specials" || film.season === "Extras";
 const regular = (films) => (films.every(aside) ? films : films.filter((film) => !aside(film)));
 
@@ -29,9 +29,9 @@ function runs(films, by) {
   return found;
 }
 
-// `leaf(film, inShow)` gives the row for one title. `actions(films)` gives the buttons for a whole
-// show; `films` is a function, because a show can grow while its buttons are there. `changed` is
-// called when something was unfolded.
+// `leaf(film, inShow)` gives the row for one title. `actions(films, kind, name)` gives the buttons
+// for a whole show or season; `films` is a function, because a show can grow while its buttons are
+// there. `changed` is called when something was unfolded.
 export function createShelf(leaf, actions, changed) {
   const open = new Set();
   const inside = new Map();       // what is in each show and season now
@@ -44,8 +44,8 @@ export function createShelf(leaf, actions, changed) {
           if (!open.delete(key)) open.add(key);
           changed();
         } }, el("span.letters", {}, name), el("span.time")),
-        el("div.within", {}, kind === "show" && actions(() => inside.get(key), kind), el("ul"),
-          kind === "season" && actions(() => inside.get(key), kind))),
+        el("div.within", {}, kind === "show" && actions(() => inside.get(key), kind, name), el("ul"),
+          kind === "season" && actions(() => inside.get(key), kind, name))),
       update: (node) => {
         const on = forced || open.has(key);
         put(node.firstChild.lastChild, words);
@@ -62,7 +62,7 @@ export function createShelf(leaf, actions, changed) {
     return folder("show", name, name, films,
       usual.length > 1 ? usual.length + " seasons" : episodes(regular(films).length),
       seasons.length === 1 ? list(films) : () => seasons.map((season) => folder("season", name + "\n" + season.name,
-        season.name, season.films, episodes(season.films.length), list(season.films), forced)), forced);
+        season.name, season.films, episodes(season.films.length, season.name), list(season.films), forced)), forced);
   }
 
   // With `words`, only what has them in its title. A match on an episode unfolds its show.

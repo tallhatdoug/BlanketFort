@@ -37,7 +37,10 @@ main() {
             cryptsetup close blanketfort-vault || cryptsetup close --deferred blanketfort-vault
         fi
         losetup -j /var/lib/blanketfort.vault -O NAME -n | xargs -r -n 1 losetup -d
-        rm -f /var/lib/blanketfort.vault /etc/systemd/journald.conf.d/blanketfort.conf
+        rm -f /var/lib/blanketfort.vault
+    fi
+    if [ -f /etc/systemd/journald.conf.d/blanketfort.conf ]; then
+        rm /etc/systemd/journald.conf.d/blanketfort.conf
         systemctl restart systemd-journald
     fi
     rm -rf "$STATE" /run/blanketfort /etc/blanketfort /opt/blanketfort /usr/local/bin/blanketfort /usr/local/bin/fort \

@@ -260,13 +260,17 @@ open_vault() {
     mkdir -p "$STATE"
     mount -o nodev,nosuid,noexec,noatime /dev/mapper/blanketfort-vault "$STATE"
 }
+LOGS=/etc/systemd/journald.conf.d/blanketfort.conf
 if [ "$MODE" = ephemeral ]; then
     mountpoint -q "$STATE" || open_vault
     # Logs only name films by random id, but in this mode they stay off the disk as well.
-    mkdir -p /etc/systemd/journald.conf.d
-    printf '[Journal]\nStorage=volatile\n' >/etc/systemd/journald.conf.d/blanketfort.conf
+    mkdir -p "$(dirname "$LOGS")"
+    printf '[Journal]\nStorage=volatile\n' >"$LOGS"
     systemctl restart systemd-journald
     [ -z "$(swapon --noheadings)" ] || echo "    Note: this server has swap, which can hold traces of memory. \`swapoff -a\` turns it off."
+elif [ -f "$LOGS" ]; then                                    # it was ephemeral before a restart
+    rm "$LOGS"
+    systemctl restart systemd-journald
 fi
 [ -n "$AGAIN" ] || [ "$(df --output=avail -B1 "$(dirname "$STATE")" | tail -n 1)" -gt $((3 * 1024 ** 3)) ] || die "this server needs at least 3 GB of free disk space, and room for twice your largest film"
 install -d -m 755 "$STATE"

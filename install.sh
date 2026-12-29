@@ -423,16 +423,17 @@ done
 [ "$curl_ok" = 200 ] || die "the site did not answer. See: sudo fort status"
 blanketfort status >>"$LOG" 2>&1 || { blanketfort status || true; die "something did not start"; }
 
+AS_ROOT=''; [ -z "${SUDO_USER:-}" ] || AS_ROOT='sudo '         # some servers only have root, and no sudo
 printf '\nBlanketfort is ready.\n\n  Open        https://%s\n' "$URL_HOST"
 if [ -z "$AGAIN" ]; then printf '  Passphrase  %s\n' "$(blanketfort passphrase)"
-elif [ "$HOST" != "$WAS" ]; then printf '\nEveryone signs in again at the new address. For a new passphrase: sudo fort passphrase\n'; fi
+elif [ "$HOST" != "$WAS" ]; then printf '\nEveryone signs in again at the new address. For a new passphrase: %sfort passphrase\n' "$AS_ROOT"; fi
 if [ -z "$CERT" ]; then
     echo
     echo "Let's Encrypt did not issue a certificate, so browsers will warn before opening the site:"
     journalctl -u blanketfort-tls -o cat -n 20 --no-pager | grep "^Let's Encrypt" | tail -n 1 | sed 's/^/  /'
     echo "  Check that ports 80 and 443 are open in your provider's firewall. It tries again every"
-    echo "  hour, or now with: sudo systemctl start blanketfort-tls"
+    echo "  hour, or now with: ${AS_ROOT}systemctl start blanketfort-tls"
 fi
 echo
-[ "$MODE" = persistent ] || echo "A restart erases everything. So does: sudo fort destroy"
-echo "Everything else: sudo fort --help"
+[ "$MODE" = persistent ] || echo "A restart erases everything. So does: ${AS_ROOT}fort destroy"
+echo "Everything else: ${AS_ROOT}fort --help"

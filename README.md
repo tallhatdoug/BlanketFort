@@ -6,11 +6,13 @@ Your own computer never touches the downloaded files. The server that does can b
 
 ![A film on the left, the chat on the right, and a countdown to the intermission](docs/room.jpg)
 
+> **This is new.** It has been tested from start to finish on Ubuntu 26.04. Debian 13, real VPN accounts and real TVs have not been tried yet. [What was tested](DESIGN.md#what-was-tested)
+
 ## Set it up
 
 **1. Rent a server.** Any VPS will do. Pick **Debian 13** or **Ubuntu 26.04**, at least 2 GB of memory, and disk space for twice your largest film. It should be a full virtual server (KVM), not a container, with ports 80 and 443 open. If you rent by the hour, [take more cores](#what-plays-and-how-soon).
 
-**2. Run `deploy.sh` on it.** Sign in to the server, paste this, and press Enter three times:
+**2. Run `deploy.sh` on it.** Sign in to the server and paste this. It asks three questions, and pressing Enter three times is fine:
 
 ```
 mkdir blanketfort && curl -L https://github.com/tallhatdoug/BlanketFort/archive/main.tar.gz | tar xz -C blanketfort --strip-components 1
@@ -19,11 +21,17 @@ mkdir blanketfort && curl -L https://github.com/tallhatdoug/BlanketFort/archive/
 
 **3. Open the address it prints** and type the passphrase next to it. Paste a magnet link, and watch over HTTPS when it is ready.
 
-You do not need a domain name. If you have one, point it at the server first and type it at the first question.
-
 To erase everything: `sudo fort destroy`, then delete the server at your provider so it stops costing money.
 
-You can also do step 2 from your own computer, without signing in to the server. While this repository is private, this is the way that works, because GitHub gives the files only to people it knows:
+### With your own domain name, or without
+
+You do not need a domain name. If you have one, type it at the first question. Setup looks up where the name leads. If that is not the server yet, it tells you exactly which record to add, and checks again when you press Enter. To switch later: `sudo fort domain cinema.example.org`.
+
+Either way the site is HTTPS only, with a free certificate from Let's Encrypt that renews by itself. Plain HTTP requests are sent on to HTTPS and never get anything else.
+
+### From your own computer
+
+Step 2 also works without signing in to the server first:
 
 ```
 git clone https://github.com/tallhatdoug/BlanketFort && cd BlanketFort
@@ -72,13 +80,23 @@ Choose *Open a room*, or *Watch together* under a film, and send people the link
 - **Removing someone** also stops their connection from coming back through the same link. If they return from another one, choose *Change the link*. Everyone already inside can stay.
 - **Keys.** Space pauses, arrows skip, `F` is full screen, `M` mutes, `C` hides the chat.
 
+### On a phone
+
+Open the link in the phone's own browser. There is nothing to install. Upright, the film is on top and the chat below it.
+
+### On a TV
+
+- **Apple TV, AirPlay and Chromecast.** When there is one on your network, *TV* appears next to *Full screen*. Safari finds Apple TVs and other AirPlay screens, Chrome finds Chromecasts. Your phone or computer becomes the remote control. It keeps the TV in step with the room, give or take three seconds, and still has the chat. Subtitles stay behind on the phone. If you need them on the TV, mirror the phone's whole screen instead.
+- **A TV or console with a web browser** can join by itself. Open the address on it and type the code. The host finds both under *People*.
+- **A TV app such as VLC** can open a single film through a stream link.
+
 ## Watch alone
 
 An invite link lets someone browse the whole library. A stream link opens one film in mpv, VLC or a TV app for 12 hours, with no sign-in. *Open to everyone* removes the need for a code.
 
 ## From the command line
 
-On the server:
+On the server. If you are signed in as root, leave out `sudo`:
 
 ```
 sudo fort add 'magnet:?xt=…' --wait     add a film and watch its progress
@@ -89,6 +107,7 @@ sudo fort link bunny                     stream link:  mpv "$(ssh root@server fo
 sudo fort invite                         library invite
 sudo fort status                         is everything running?
 sudo fort passphrase                     new passphrase, signs the host out everywhere
+sudo fort domain cinema.example.org      move the site to your own domain name
 ```
 
 `sudo fort --help` shows the rest.
@@ -125,7 +144,7 @@ These are worked out from short test clips, so a real film can take more or less
 - **If you can choose, pick H.264.** It is ready almost at once, and it never waits behind a film that is being converted.
 - **Otherwise, take more cores.** Converting uses every core there is, and a second one made it 1.8 times as fast. If you rent by the hour, take a bigger server for the evening.
 - One audio track is kept, in stereo. Set `AUDIO_LANG` to choose the language.
-- Archives, disc images and DVD folders are refused.
+- Archives, disc images and DVD folders are refused. So are films that only have Dolby Vision colours, and formats made for cameras and archives, such as ProRes. The page says why.
 
 Each viewer needs the film's full bitrate, often 4 to 10 Mbit/s. Ten people watching together can use 100 Mbit/s of the server's upload.
 
@@ -154,4 +173,12 @@ node --test tests/sync.test.mjs
 
 [DESIGN.md](DESIGN.md) explains how it is built, why, what it defends against, and what has and has not been tested.
 
-The film in the pictures is *Big Buck Bunny*, © 2008 Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The fonts, League Gothic and Atkinson Hyperlegible Next, are under the SIL Open Font License. The code has no licence yet: add one before you publish it.
+## Licence
+
+**Free, unless you make money with it.** Film nights, hobby projects, schools and charities can use it, change it and pass it on. The exact terms are the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+
+To earn money with it, for example by selling it, hosting it for paying customers or building it into a paid product, you need a paid licence first. Open an issue to ask for one.
+
+By sending in a change, you agree that it may be offered under both licences.
+
+The fonts, League Gothic and Atkinson Hyperlegible Next, are under the SIL Open Font License. The film in the pictures is *Big Buck Bunny*, © 2008 Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).

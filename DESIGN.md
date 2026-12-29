@@ -46,7 +46,9 @@ Every program has its own system user and talks to the others through Unix socke
 - **One MP4 per film, not HLS.** A plain MP4 plays everywhere without a JavaScript player. The cost is that quality does not adapt to a slow connection.
 - **systemd, not Docker.** systemd's sandboxing gives the same isolation. Everything comes from Debian's signed archive and is patched by `apt`, with no images to rebuild.
 - **Server-sent events, not WebSockets,** for rooms. They are ordinary HTTP, they reconnect by themselves, and they need no extra protocol code.
+- **HTTPS always.** Port 80 holds the one-time proofs that Let's Encrypt asks for and sends everything else on to HTTPS. If there is no certificate yet, the site uses a stand-in that browsers warn about, never plain HTTP. With a domain, browsers are also told to refuse plain HTTP for a year.
 - **HTTPS without a domain.** Let's Encrypt has [issued certificates for bare IP addresses since January 2026](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability). They last six days and renew at half-life. [Certbot can request them from version 5.4](https://eff.org/deeplinks/2026/03/certbot-and-lets-encrypt-now-support-ip-address-certificates), but [Debian 13 has 4.0](https://tracker.debian.org/pkg/python-certbot). `app/tls.py` is a short stand-in built on certbot's own library. Debian's next release will not need it.
+- **Asking the right name server.** Setup checks where a domain leads by asking the domain's own name servers (`app/domain.py`), as Let's Encrypt does. Everyone else's remember their last answer, often for an hour, and that includes "there is no such name". Someone who had just added the record would be told to wait for nothing.
 
 ## Where the time goes
 
@@ -93,6 +95,16 @@ The server keeps one fact per room: the film was at this position at this moment
 
 After a film is converted, ffmpeg looks for the longest silence within three minutes of the middle and of every full hour. An intermission planned for that spot moves there, so that it does not cut a sentence in half.
 
+## TVs
+
+An Apple TV or a Chromecast does not copy what is on the phone. The phone tells it an address, and the TV fetches the film from there by itself. Three things follow from that.
+
+- **The address has to carry the permission,** because AirPlay [does not send cookies](https://optiview.dolby.com/docs/theoplayer/faq/what-are-the-limitations-of-AirPlay/). So each film has an address for each person. It is signed, and that person's rights are looked up whenever it is used. It stops working when they are removed or sign out, when the room closes, and within ten seconds of the room moving on to another film. Every screen uses such an address from the start. Changing to one when the TV takes over [failed on a real Apple TV](https://github.com/robinjoseph08/memento/pull/78) in another project.
+- **A Chromecast plays it from inside a page of Google's.** The header that keeps other websites from using anything here (`Cross-Origin-Resource-Policy`) would stop that too, and [leave only the Cast logo on the screen](https://github.com/immich-app/immich/pull/33718). The app lifts it for the films themselves and for nothing else.
+- **TVs are vague.** They say where they are about once a second, and take a while over every jump. So the page leaves a TV alone while it is within three seconds of the room, never changes its speed, and does not jump twice within eight seconds unless the host has.
+
+The button uses what browsers have built in: [Remote Playback](https://www.w3.org/TR/remote-playback/) in Chrome, AirPlay in Safari. No code from Google or Apple is loaded.
+
 ## The VPN
 
 WireGuard is created in the server's normal network and then moved into a separate one that has nothing else in it. The torrent client starts inside. There is no other route to fall back to, so this does not depend on a firewall rule being right. Name lookups go through the tunnel too, and the two ways the C library could step around it are closed. If a server goes quiet for three minutes, Blanketfort moves to the next closest one.
@@ -102,7 +114,7 @@ WireGuard is created in the server's normal network and then moved into a separa
 - **Your hosting provider.** They can read a running server's memory, which includes the ephemeral mode's key. They can also see that you use a VPN, and everything your website sends.
 - **A flaw in a viewer's video decoder.** For H.264 films the original picture data is passed through inside the new file. `ALWAYS_REENCODE=1` closes this at a cost in time.
 - **A flaw in the Linux kernel** that lets a sandboxed program out. This is why it should not share a server with anything you care about.
-- **A viewer who records or shares.** Anyone who can watch can save the file.
+- **A viewer who records or shares.** Anyone who can watch can save the file, or pass on the address their browser gets it from. That address stops working when their own access does, but a transfer that has already begun is not cut off.
 - **A determined troll.** Someone removed can come back from another connection while they still have the link. Changing the link ends that.
 - **Traces in swap,** if the server has it. The installer says so. `swapoff -a` turns it off.
 

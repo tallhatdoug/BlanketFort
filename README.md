@@ -120,7 +120,8 @@ Choose it during setup, or later:
 sudo fort vpn setup mullvad              asks for your account number
 sudo fort vpn setup ivpn --country ch    asks for your account ID
 sudo fort vpn setup ~/tunnel.conf        any provider's WireGuard file
-sudo fort vpn status
+sudo fort vpn status                     is it up, and which address do other people see?
+sudo fort vpn off
 ```
 
 - **Neither provider has API keys.** The account number does that job, and it is the only credential on the account. Blanketfort uses it once to register this server, then forgets it.

@@ -345,7 +345,7 @@ def command(arguments):
     setup = actions.add_parser("setup", help="mullvad, ivpn, or a WireGuard .conf file")
     setup.add_argument("provider", help="mullvad, ivpn, or a path to a WireGuard file")
     setup.add_argument("--country", default="", help="two-letter code; the default is whatever is closest")
-    actions.add_parser("status", help="is the tunnel up, and where does it come out?")
+    actions.add_parser("status", help="is the tunnel up, and which address do other people see?")
     actions.add_parser("switch", help="move to a different server")
     actions.add_parser("off", help="stop using a VPN")
     options = parser.parse_args(arguments)
@@ -400,7 +400,15 @@ def same_network(pid):
         return False
 
 
-def do_status(_options):
+def seen_as(*inside):
+    """The address that the rest of the internet sees. This asks a server by number, because the
+    tunnel has its own name lookups."""
+    ask = "import urllib.request as u; print(u.urlopen('https://1.1.1.1/cdn-cgi/trace', timeout=8).read(4000).decode())"
+    found = re.search(r"^ip=([0-9a-fA-F.:]+)$", sh(*inside, "python3", "-c", ask, check=False), re.M)
+    return found and found[1]
+
+
+def do_status(options):
     if not load():
         print("No VPN. Downloads use this server's own address.")
         return
@@ -428,6 +436,12 @@ def do_status(_options):
     else:
         links = [link["ifname"] for link in json.loads(sh("ip", "-n", NAMESPACE, "-j", "link"))]
         print(f"The torrent client is inside it and can see no other network ({', '.join(links)}).")
+        if options:                 # `fort status` is quick and asks nobody
+            through, direct = seen_as("ip", "netns", "exec", NAMESPACE), seen_as()
+            if through and through == direct:
+                sys.exit(f"WARNING: other people still see this server's own address, {direct}.")
+            if through:
+                print(f"Other people in a torrent see {through}" + (f", not this server's {direct}." if direct else "."))
 
 
 def do_switch(_options):

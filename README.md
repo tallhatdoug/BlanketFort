@@ -6,7 +6,7 @@ A cinema on a server you can throw away. Paste a torrent link, send your friends
 
 ## Start
 
-**1. Rent a server.** Debian 13 or Ubuntu 26.04, at least 2 GB of memory, and disk space for twice your biggest film. Pick a virtual server (KVM), not a container.
+**1. Rent a server.** Debian 13 or Ubuntu 26.04, at least 2 GB of memory, and disk space for twice your biggest film. Pick a virtual server (KVM), not a container. Only Debian 12 on offer? Take it: setup asks to upgrade it to 13, restarts, and you run it again.
 
 **2. Sign in to it and paste this:**
 

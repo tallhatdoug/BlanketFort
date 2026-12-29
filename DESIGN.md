@@ -105,7 +105,7 @@ WireGuard is created in the server's normal network, then moved into a separate 
 
 ## What was tested
 
-**Every change is tested on new Debian 13 and Ubuntu 26.04 servers.** GitHub runs `tests/server/run.sh`: set up, download two films from torrents, convert one, watch them in a room, restart, set up again to keep things, restart, upgrade, erase.
+**Every change is tested on new Debian 13 and Ubuntu 26.04 servers.** GitHub runs `tests/server/run.sh`: set up, download two films from torrents, convert one, watch them in a room, restart, set up again to keep things, restart, upgrade, erase. A third server starts as Debian 12 with a half-finished install, and is upgraded to 13 first.
 
 These were tried separately, mostly on Ubuntu:
 

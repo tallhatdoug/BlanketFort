@@ -1,8 +1,4 @@
-"""The web app: sign-in, library, invites and rooms.
-
-It answers SCGI from nginx and talks to Postgres, both over Unix sockets. It has no network
-access of its own, and it never touches video bytes: it only tells nginx "yes, send that".
-"""
+"""The web app: codes, watching, the library and who may see it. Rooms are in room_routes.py."""
 
 import asyncio
 import json
@@ -11,241 +7,19 @@ import re
 import socket
 import sys
 import time
-import unicodedata
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from . import auth, disk, links, rooms, titles
-from .config import CONF, RUN, STATE
-from .scgi import EventStream, Reject, Response, serve
+from . import room_routes  # noqa: F401    (its routes count once it is imported)
+from .config import CONF, RUN
+from .scgi import Reject, Response, serve
+from .server import (COHOST_CODE, COOKIE, HOST_CODE, INVITE_CODE, ROOM_CODE, UNNAMED, UUID, App, Who, route,
+                     text)
 
-COOKIE = "__Host-blanketfort"
-SESSION_DAYS = 14
-UNNAMED = "Screening room"
-UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-ROUTES = []
-
-
-def route(method, pattern, need="anyone"):
-    regex = re.compile(re.sub(r"\{([a-z]+)\}", rf"(?P<\1>{UUID})", pattern))
-
-    def register(function):
-        ROUTES.append((method, regex, need, function))
-        return function
-    return register
-
-
-class Who:
-    """What a browser session is allowed to do outside any particular room."""
-
-    def __init__(self, token=None, admin=False, library=False):
-        self.token, self.admin, self.library = token, admin, library
-
-
-class App:
-    def __init__(self, pool):
-        self.pool = pool
-        self.settings = {}
-        self.sessions = {}        # token digest -> (Who, monotonic time to look again)
-        self.live = {}            # room id -> rooms.Room
-        self.may_watch = {}       # (token digest, media id) -> monotonic time to look again
-        self.failures = auth.FailureLimiter(limit=10, window=900)
-        self.hashing = asyncio.Lock()
-        self.waiting_logins = 0
-
-    # Database helpers
-
-    async def run(self, sql, *args):
-        async with self.pool.connection() as conn:
-            return (await conn.execute(sql, args)).rowcount
-
-    async def all(self, sql, *args):
-        async with self.pool.connection() as conn:
-            return await (await conn.execute(sql, args)).fetchall()
-
-    async def one(self, sql, *args):
-        async with self.pool.connection() as conn:
-            return await (await conn.execute(sql, args)).fetchone()
-
-    async def set(self, key, value):
-        await self.run("INSERT INTO settings (key, value) VALUES (%s, %s) "
-                       "ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value)
-        self.settings[key] = value
-
-    async def start(self):
-        self.settings = {r["key"]: r["value"] for r in await self.all("SELECT * FROM settings")}
-        for key in ("link_key", "film_key"):
-            if key not in self.settings:
-                await self.set(key, os.urandom(32).hex())
-
-    async def tidy_forever(self):
-        while True:
-            await self.run("DELETE FROM sessions WHERE expires_at < now()")
-            now = time.monotonic()
-            self.may_watch = {k: t for k, t in self.may_watch.items() if t > now}
-            self.sessions = {k: v for k, v in self.sessions.items() if v[1] > now}
-            await asyncio.sleep(3600)
-
-    # Who is asking
-
-    @property
-    def public(self):
-        return self.settings.get("public") == "1"
-
-    @property
-    def host_name(self):
-        return self.settings.get("host_name") or "Host"
-
-    async def identify(self, req):
-        if req.local_root:
-            return Who(admin=True, library=True)
-        cookie = req.cookies.get(COOKIE)
-        if not cookie or len(cookie) > 100:
-            return Who()
-        return await self.session(auth.digest(cookie))
-
-    async def session(self, token):
-        known = self.sessions.get(token)
-        if known and known[1] > time.monotonic():
-            return known[0]
-        row = await self.one("SELECT admin, library FROM sessions "
-                             "WHERE token = %s AND expires_at > now()", token)
-        if not row:
-            return Who()
-        who = Who(token, row["admin"], row["library"])
-        self.sessions[token] = (who, time.monotonic() + 60)
-        return who
-
-    async def new_session(self, admin=False, library=False):
-        cookie = auth.new_token()
-        token = auth.digest(cookie)
-        await self.run("INSERT INTO sessions (token, admin, library, expires_at) "
-                       "VALUES (%s, %s, %s, now() + make_interval(days => %s))",
-                       token, admin, library, SESSION_DAYS)
-        header = (f"{COOKIE}={cookie}; Path=/; Max-Age={SESSION_DAYS * 86400}; "
-                  "Secure; HttpOnly; SameSite=Strict")
-        return Who(token, admin, library), {"Set-Cookie": header}
-
-    async def may_see(self, who, media):
-        """With access to the library, any film. Otherwise the one that is on in their room."""
-        if who.admin or who.library or self.public:
-            return
-        key = (who.token, media)
-        if self.may_watch.get(key, 0) < time.monotonic():
-            seat = who.token and await self.one(
-                "SELECT 1 FROM members m JOIN rooms r ON r.id = m.room_id "
-                "WHERE m.session = %s AND NOT m.removed AND r.media_id = %s", who.token, media)
-            if not seat:
-                raise Reject(403, "Join a room or use an invite to watch this.")
-            self.may_watch[key] = time.monotonic() + 10
-
-    def film_address(self, who, media):
-        """Where one person gets a film. An Apple TV or a Chromecast fetches it by itself and has
-        no cookie to show, so who it is for is in the address. It works only as long as that
-        person may watch, and stays the same for half a day, so that browsers reuse what they
-        have loaded."""
-        seat, expires = who.token.hex() if who.token else "public", str((int(time.time()) // 43200 + 3) * 43200)
-        signature = auth.sign_link(self.settings["film_key"], f"{media}/{seat}", expires)
-        return f"/film/{media}/{seat}/{expires}/{signature}/video.mp4"
-
-    async def member(self, who, room_id):
-        """This person's place in a room, or a refusal."""
-        if who.admin:
-            return {"id": "host", "name": self.host_name, "role": "host"}
-        row = who.token and await self.one(
-            "SELECT id::text, name, role FROM members "
-            "WHERE room_id = %s AND session = %s AND NOT removed", room_id, who.token)
-        if not row:
-            raise Reject(403, "Open this room with its link first.")
-        return row
-
-    async def controller(self, who, room_id):
-        member = await self.member(who, room_id)
-        if member["role"] == "viewer":
-            raise Reject(403, "Only the host and moderators control this room.")
-        return member
-
-    async def room(self, room_id):
-        if room_id in self.live:
-            return self.live[room_id]
-        row = await self.one(
-            "SELECT r.*, coalesce(m.duration, 0) AS duration, coalesce(m.quiet, '[]') AS quiet FROM rooms r "
-            "LEFT JOIN media m ON m.id = r.media_id WHERE r.id = %s", room_id)
-        if not row:
-            raise Reject(404, "That room has closed.")
-        playback = rooms.Playback(row["media_id"] and str(row["media_id"]), row["duration"],
-                                  row["playing"], row["pos"], row["at_ms"], row["breaks"], row["quiet"])
-        chat = await self.all('SELECT id, member AS "by", name, role, said FROM chat WHERE room_id = %s '
-                              "ORDER BY id DESC LIMIT %s", room_id, rooms.CHAT_KEPT)
-        return self.live.setdefault(room_id, rooms.Room(room_id, row["name"], playback, chat[::-1], row["plan"]))
-
-    async def save(self, room):
-        p = room.playback
-        await self.run("UPDATE rooms SET media_id = %s, playing = %s, pos = %s, at_ms = %s, breaks = %s, plan = %s "
-                       "WHERE id = %s", p.media_id, p.playing, p.pos, p.at, Jsonb(p.breaks),
-                       room.plan and Jsonb(room.plan), room.id)
-
-    async def ready_media(self, media_id):
-        row = re.fullmatch(UUID, str(media_id)) and await self.one(
-            "SELECT id::text, title, duration, quiet, subs FROM media "
-            "WHERE id = %s AND state = 'ready' AND NOT remove", media_id)
-        if not row:
-            raise Reject(404, "That film is not in the library.")
-        return row
-
-    # Requests
-
-    async def handle(self, req):
-        method = "GET" if req.method == "HEAD" else req.method
-        found = None
-        for wanted, regex, need, function in ROUTES:
-            match = regex.fullmatch(req.path)
-            if match:
-                found = found or Reject(405, "That address does not accept this request.")
-                if wanted == method:
-                    break
-        else:
-            raise found or Reject(404, "There is nothing at that address.")
-        if method != "GET" and not req.local_root and not (
-                req.fetch_site == "same-origin" or req.origin == f"https://{req.host}"):
-            raise Reject(403, "That request came from another website.")
-        who = await self.identify(req)
-        if need == "root" and not req.local_root:
-            raise Reject(403, "Run this on the server with sudo.")
-        if need == "admin" and not who.admin:
-            raise Reject(401, "Sign in as the host first.")
-        if need == "library" and not (who.admin or who.library or self.public):
-            raise Reject(401, "You need an invite to browse the library.")
-        try:
-            result = await function(self, req, who, **match.groupdict())
-        except links.BadLink as problem:
-            raise Reject(400, str(problem)) from None
-        if isinstance(result, (Response, EventStream)):
-            return result
-        return Response.json({} if result is None else result)
-
-
-JOINERS = "\u200c\u200d"      # invisible, but some scripts and many emoji fall apart without them
-
-
-def text(value, limit=200):
-    """Something a person typed: one bounded line, with no control characters and no tower of
-    accents that would climb over its neighbours."""
-    kept, accents = [], 0
-    for c in (value if isinstance(value, str) else "")[:4096]:
-        accents = accents + 1 if unicodedata.combining(c) else 0
-        if accents < 4 and (c.isprintable() or c.isspace() or c in JOINERS):
-            kept.append(c)
-    return re.sub(r"\s+", " ", "".join(kept)).strip()[:limit]
-
-
-def slug(title):
-    return re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-")[:80] or "video"
-
-
-# Signing in
+# Coming in
 
 @route("GET", "/api/time")
 async def server_time(app, req, who):
@@ -257,32 +31,8 @@ async def me(app, req, who):
     joined = who.token and await app.all(
         "SELECT r.id, r.name, m.role FROM members m JOIN rooms r ON r.id = m.room_id "
         "WHERE m.session = %s AND NOT m.removed ORDER BY r.created_at DESC", who.token)
-    return {"admin": who.admin, "library": who.admin or who.library or app.public,
-            "rooms": joined or []}
-
-
-@route("POST", "/api/login")
-async def login(app, req, who):
-    network = auth.network_of(req.ip)
-    if app.failures.blocked(network):
-        raise Reject(429, "Too many wrong tries. Wait 15 minutes, then try again.")
-    passphrase = auth.clean_code(req.json().get("passphrase"))
-    stored = app.settings.get("admin")
-    if app.waiting_logins > 20:
-        raise Reject(503, "The server is busy. Try again in a moment.")
-    app.waiting_logins += 1
-    try:
-        async with app.hashing:  # each check uses 32 MB, so one at a time
-            good = stored and await asyncio.to_thread(auth.check_passphrase, passphrase, stored)
-    finally:
-        app.waiting_logins -= 1
-    if not good:
-        app.failures.fail(network)
-        raise Reject(401, "That passphrase is not right.")
-    if who.token:
-        await forget(app, who.token)
-    _, headers = await app.new_session(admin=True, library=True)
-    return Response.json({"admin": True}, headers=headers)
+    return {"role": "host" if who.admin else "cohost" if who.cohost else "viewer" if who.library or app.public else None,
+            "public": app.public, "rooms": joined or []}
 
 
 @route("POST", "/api/logout")
@@ -300,26 +50,79 @@ async def forget(app, token):
 
 @route("POST", "/api/enter")
 async def enter(app, req, who):
-    """Swap a code for access: a library invite, or a seat in a room.
+    """The one way in. Swaps a code for whatever it is for, which its length says: the host's
+    place, a co-host's, the library, or a seat in a room.
 
-    Without a name it only says which room the code belongs to, so the page can ask for one.
+    A room and a co-host need a name. Without one this only says what the code is for, so that the
+    page can ask.
     """
-    network = auth.network_of(req.ip)
+    data, network = req.json(), auth.network_of(req.ip)
+    code, name = auth.clean_code(data.get("code")), text(data.get("name"), 24)
+    ways = {HOST_CODE: enter_as_host, COHOST_CODE: enter_as_cohost, INVITE_CODE: enter_library, ROOM_CODE: enter_room}
+    if len(code) not in ways:
+        raise Reject(404, "That is not a whole code. Copy all of it, or the whole link.")
     if app.failures.blocked(network):
         raise Reject(429, "Too many wrong codes. Wait 15 minutes, then try again.")
-    data, headers = req.json(), {}
-    code, name = auth.clean_code(data.get("code")), text(data.get("name"), 24)
-    if await app.one("SELECT 1 FROM invites WHERE code = %s", code):
-        if not who.token:
-            who, headers = await app.new_session()
-        await app.run("UPDATE sessions SET library = true WHERE token = %s", who.token)
-        app.sessions.pop(who.token, None)
-        return Response.json({"library": True}, headers=headers)
+    answer = await ways[len(code)](app, who, code, name, network)
+    if not answer:
+        app.failures.fail(network)
+        raise Reject(404, "That code does not work. Check it with whoever sent it." if len(code) != HOST_CODE
+                     else "That code does not work. For a new one, run this on the server: sudo fort hostcode")
+    data, headers = answer
+    return Response.json({**data, "code": code} if "room" in data else data, headers=headers)
+
+
+async def enter_as_host(app, who, code, _name, _network):
+    stored = app.settings.get("admin")
+    if app.waiting_logins > 20:
+        raise Reject(503, "The server is busy. Try again in a moment.")
+    app.waiting_logins += 1
+    try:
+        async with app.hashing:  # each check uses 32 MB, so one at a time
+            good = stored and await asyncio.to_thread(auth.check_code, code, stored)
+    finally:
+        app.waiting_logins -= 1
+    if not good:
+        return None
+    if who.token:
+        await forget(app, who.token)
+    _, headers = await app.new_session(admin=True)
+    return {"role": "host"}, headers
+
+
+async def enter_as_cohost(app, who, code, name, _network):
+    """Works once, so that a link that gets around does not make more of them."""
+    if not await app.one("SELECT 1 FROM invites WHERE code = %s AND cohost", code):
+        return None
+    if who.admin:
+        raise Reject(409, "You are the host already. Send this link to someone else.")
+    if not name:
+        return {"role": "cohost", "joined": False}, {}
+    if not await app.run("DELETE FROM invites WHERE code = %s AND cohost", code):
+        return None
+    headers = {}
+    if not who.token:
+        who, headers = await app.new_session()
+    await app.set_cohost(who.token, name)
+    return {"role": "cohost", "joined": True}, headers
+
+
+async def enter_library(app, who, code, _name, _network):
+    if not await app.one("SELECT 1 FROM invites WHERE code = %s AND NOT cohost", code):
+        return None
+    headers = {}
+    if not who.token:
+        who, headers = await app.new_session()
+    await app.run("UPDATE sessions SET library = true WHERE token = %s", who.token)
+    app.sessions.pop(who.token, None)
+    return {"role": "viewer"}, headers
+
+
+async def enter_room(app, who, code, name, network):
     found = await app.one("SELECT r.id::text, coalesce(m.title, nullif(r.name, ''), %s) AS title FROM rooms r "
                           "LEFT JOIN media m ON m.id = r.media_id WHERE r.code = %s", UNNAMED, code)
     if not found:
-        app.failures.fail(network)
-        raise Reject(404, "That code is not in use. Check it with whoever sent it.")
+        return None
     room = await app.room(found["id"])
     seat = who.token and not who.admin and await app.one(
         "SELECT id::text, name, removed FROM members WHERE room_id = %s AND session = %s",
@@ -328,13 +131,13 @@ async def enter(app, req, who):
         raise Reject(403, "You were removed from this room.")
     if not seat and not who.admin and network in room.barred:
         raise Reject(403, "This link does not work from your connection any more. Ask the host for a new one.")
-    answer = {"room": room.id, "title": found["title"], "joined": bool(name)}
+    answer, headers = {"room": room.id, "title": found["title"], "joined": bool(name)}, {}
     if not name:
-        known = app.settings.get("host_name") if who.admin else seat and seat["name"]
-        return {**answer, "you": known or ""}
+        known = app.settings.get("host_name") if who.admin else seat["name"] if seat else who.cohost
+        return {**answer, "you": known or ""}, headers
     if who.admin:
         await app.set("host_name", name)
-        return answer
+        return answer, headers
     if not who.token:
         who, headers = await app.new_session()
     member = await app.one(
@@ -345,7 +148,7 @@ async def enter(app, req, who):
     if not member:
         raise Reject(403, "You were removed from this room.")
     room.came_from(member["id"], network)
-    return Response.json(answer, headers=headers)
+    return answer, headers
 
 
 # Watching
@@ -384,15 +187,27 @@ async def signed_file(app, req, who, media, expires, signature):
 
 @route("GET", "/api/library", "library")
 async def library(app, req, who):
-    return {"films": await app.all(
-        "SELECT id, title, duration, width, height, size_bytes AS size, subs, method "
-        "FROM media WHERE state = 'ready' AND NOT remove ORDER BY added_at DESC, position")}
+    return {"films": await app.films()}
 
 
 @route("GET", "/api/media/{media}", "library")
 async def one_film(app, req, who, media):
     film = await app.ready_media(media)
     return {**{key: film[key] for key in ("id", "title", "duration", "subs")}, "src": app.film_address(who, media)}
+
+
+@route("POST", "/api/media/{media}/after", "library")
+async def next_episode(app, req, who, media):
+    """For someone watching alone: what comes after this one, if anything does."""
+    how, seen = req.json().get("how"), req.json().get("seen")
+    films = await app.films()
+    film = titles.following(films, media, "random" if how == "random" else "next", seen if isinstance(seen, list) else ())
+    return {"film": film and {key: film[key] for key in ("id", "title")},
+            "in_show": bool(titles.following(films, media, "random"))}
+
+
+def slug(title):
+    return re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-")[:80] or "video"
 
 
 @route("POST", "/api/media/{media}/link", "library")
@@ -409,9 +224,8 @@ async def stream_link(app, req, who, media):
 
 # Running the library
 
-@route("GET", "/api/queue", "admin")
+@route("GET", "/api/queue", "crew")
 async def queue(app, req, who):
-    space = os.statvfs(STATE)
     try:
         with open(f"{RUN}/vpn.json", encoding="utf-8") as handle:
             vpn = json.load(handle)
@@ -430,12 +244,11 @@ async def queue(app, req, who):
             "SELECT id, torrent_id AS torrent, title, state, progress, error, "
             "extract(epoch FROM now() - began_at)::int AS seconds FROM media "
             "WHERE state <> 'ready' AND NOT remove ORDER BY added_at, position"),
-        "disk": {"free": space.f_bavail * space.f_frsize, "total": space.f_blocks * space.f_frsize,
-                 "room": disk.room((await app.one(disk.PROMISED))["n"])},
+        "disk": {"left": disk.left((await app.one(disk.PROMISED))["n"])},
         "vpn": vpn, "mode": CONF["MODE"]}
 
 
-@route("POST", "/api/torrents", "admin")
+@route("POST", "/api/torrents", "crew")
 async def add_torrent(app, req, who):
     if req.type == "application/x-bittorrent":
         name = links.check_torrent_file(req.body)
@@ -453,14 +266,14 @@ async def choices(app, torrent):
     return row["files"]
 
 
-@route("GET", "/api/torrents/{torrent}/files", "admin")
+@route("GET", "/api/torrents/{torrent}/files", "crew")
 async def torrent_files(app, req, who, torrent):
     """The videos in a torrent that is waiting to hear which ones to download."""
-    shown = ("n", "label", "group", "size", "extra")
-    return {"files": [{key: video[key] for key in shown} for video in await choices(app, torrent)]}
+    shown = ("n", "label", "group", "size", "kept", "extra")
+    return {"files": [{key: video.get(key, video["size"]) for key in shown} for video in await choices(app, torrent)]}
 
 
-@route("POST", "/api/torrents/{torrent}/pick", "admin")
+@route("POST", "/api/torrents/{torrent}/pick", "crew")
 async def pick_files(app, req, who, torrent):
     offered, picked = {video["n"] for video in await choices(app, torrent)}, req.json().get("files")
     if not isinstance(picked, list) or not picked or not all(type(n) is int and n in offered for n in picked):
@@ -469,42 +282,94 @@ async def pick_files(app, req, who, torrent):
                   Jsonb(sorted(set(picked))), torrent)
 
 
-@route("POST", "/api/torrents/{torrent}/remove", "admin")
+@route("POST", "/api/torrents/{torrent}/remove", "crew")
 async def remove_torrent(app, req, who, torrent):
     await app.run("UPDATE media SET remove = true WHERE torrent_id = %s AND state <> 'ready'", torrent)
     if not await app.run("UPDATE torrents SET remove = true WHERE id = %s", torrent):
         raise Reject(404, "That download is not in the list.")
 
 
-@route("POST", "/api/media/{media}/rename", "admin")
+@route("POST", "/api/media/{media}/rename", "crew")
 async def rename_media(app, req, who, media):
     title = text(req.json().get("title"))
     if not title:
         raise Reject(400, "Type a title.")
     if not await app.run("UPDATE media SET title = %s WHERE id = %s", title, media):
-        raise Reject(404, "That film is not in the library.")
+        raise Reject(404, "That is not in the library.")
+    await look_again(app)
 
 
-@route("POST", "/api/media/{media}/remove", "admin")
+@route("POST", "/api/media/{media}/remove", "crew")
 async def remove_media(app, req, who, media):
-    if not await app.run("UPDATE media SET remove = true WHERE id = %s", media):
-        raise Reject(404, "That film is not in the library.")
-    for row in await app.all("SELECT id::text FROM rooms WHERE media_id = %s", media):
-        room = await app.room(row["id"])
-        room.load(None, 0.0, rooms.now_ms())
-        room.announce()
-        await app.save(room)
+    if not await remove(app, [media]):
+        raise Reject(404, "That is not in the library.")
+
+
+# A whole show or season is a list of its episodes, exactly as the page showed them.
+
+def several(req):
+    ids = req.json().get("ids")
+    if not isinstance(ids, list) or not 0 < len(ids) <= 1000 or not all(re.fullmatch(UUID, str(one)) for one in ids):
+        raise Reject(400, "Choose what to change.")
+    return ids
+
+
+@route("POST", "/api/shows/rename", "crew")
+async def rename_show(app, req, who):
+    ids, show = several(req), text(req.json().get("name"), 120)
+    if not show:
+        raise Reject(400, "Type a name.")
+    episodes = await app.all("SELECT id, title FROM media WHERE id = ANY(%s::uuid[])", ids)
+    await app.run("UPDATE media SET title = new.title FROM unnest(%s::uuid[], %s::text[]) AS new (id, title) "
+                  "WHERE media.id = new.id", [e["id"] for e in episodes], [titles.renamed(e["title"], show) for e in episodes])
+    await look_again(app)
+
+
+@route("POST", "/api/shows/remove", "crew")
+async def remove_show(app, req, who):
+    return {"removed": await remove(app, several(req))}
+
+
+async def remove(app, ids):
+    """Off the board at once. The worker deletes the files."""
+    count = await app.run("UPDATE media SET remove = true WHERE id = ANY(%s::uuid[])", ids)
+    for row in await app.all("SELECT id::text FROM rooms WHERE media_id = ANY(%s::uuid[])", ids):
+        room, now = await app.room(row["id"]), rooms.now_ms()
+        room.load(None, 0.0, now)
+        await app.changed(room, now)
     for room in app.live.values():
-        room.film_gone(media)
+        for media in ids:
+            room.film_gone(media)
+    await look_again(app)
+    return count
 
 
-@route("GET", "/api/sharing", "admin")
+async def look_again(app):
+    """After a change to the library. What follows in a room may be gone, or have another name."""
+    app.shelf = (0, [])
+    for room in list(app.live.values()):
+        if room.streams:
+            await app.foresee(room)
+
+
+# Letting people in
+
+@route("GET", "/api/sharing", "host")
 async def sharing(app, req, who):
     return {"public": app.public,
-            "invites": await app.all("SELECT code, label FROM invites ORDER BY created_at")}
+            "cohosts": await app.all("SELECT encode(token, 'hex') AS id, cohost AS name FROM sessions "
+                                     "WHERE cohost IS NOT NULL AND expires_at > now() ORDER BY cohost, token")}
 
 
-@route("POST", "/api/public", "admin")
+@route("POST", "/api/cohosts/remove", "host")
+async def remove_cohost(app, req, who):
+    token = str(req.json().get("id"))
+    if not re.fullmatch("[0-9a-f]{64}", token):
+        raise Reject(400, "Choose a co-host.")
+    await app.set_cohost(bytes.fromhex(token), None)
+
+
+@route("POST", "/api/public", "host")
 async def set_public(app, req, who):
     await app.set("public", "1" if req.json().get("on") is True else "0")
     if not app.public:      # while it was open, anyone could have made stream links
@@ -512,243 +377,32 @@ async def set_public(app, req, who):
     return {"public": app.public}
 
 
-@route("POST", "/api/invites", "admin")
+@route("POST", "/api/invites", "host")
 async def add_invite(app, req, who):
-    code = auth.new_code(12)
-    await app.run("INSERT INTO invites (code, label) VALUES (%s, %s)",
-                  code, text(req.json().get("label"), 60))
+    data = req.json()
+    cohost = data.get("cohost") is True
+    code = auth.new_code(COHOST_CODE if cohost else INVITE_CODE)
+    await app.run("INSERT INTO invites (code, label, cohost) VALUES (%s, %s, %s)", code, text(data.get("label"), 60), cohost)
     return {"code": code}
 
 
-@route("POST", "/api/invites/revoke", "admin")
+@route("POST", "/api/invites/revoke", "host")
 async def revoke_invites(app, req, who):
-    """Codes do not remember who used them, so ending one ends library access for all guests."""
+    """Codes do not remember who used them, so ending one ends library access for all guests.
+    Co-hosts stay. Their unused links do not."""
     await app.run("DELETE FROM invites")
     await app.run("UPDATE sessions SET library = false WHERE NOT admin")
     await app.set("link_key", os.urandom(32).hex())
     app.sessions.clear()
 
 
-@route("POST", "/api/passphrase", "root")
-async def new_passphrase(app, req, who):
-    passphrase = auth.new_code(20)
-    await app.set("admin", await asyncio.to_thread(auth.hash_passphrase, passphrase))
+@route("POST", "/api/hostcode", "root")
+async def new_host_code(app, req, who):
+    code = auth.new_code(HOST_CODE)
+    await app.set("admin", await asyncio.to_thread(auth.hash_code, code))
     await app.run("DELETE FROM sessions WHERE admin")
     app.sessions.clear()
-    return {"passphrase": auth.grouped(passphrase, 5)}
-
-
-# Rooms
-
-@route("GET", "/api/rooms", "admin")
-async def list_rooms(app, req, who):
-    found = await app.all(
-        "SELECT r.id::text, r.name, r.code, m.title FROM rooms r "
-        "LEFT JOIN media m ON m.id = r.media_id ORDER BY r.created_at DESC")
-    for row in found:
-        live = app.live.get(row["id"])
-        row["people"] = len(live.roster()) if live else 0
-    return {"rooms": found}
-
-
-@route("POST", "/api/rooms", "admin")
-async def create_room(app, req, who):
-    data = req.json()
-    media = data.get("media")
-    film = await app.ready_media(media) if media else None
-    return await app.one(
-        "INSERT INTO rooms (name, code, media_id) VALUES (%s, %s, %s) RETURNING id, name, code",
-        text(data.get("name"), 80), auth.new_code(8), film and film["id"])
-
-
-@route("GET", "/api/rooms/{room}")
-async def room_info(app, req, who, room):
-    member = await app.member(who, room)
-    live = await app.room(room)
-    info = {"id": room, "name": live.name or UNNAMED, "you": member["id"], "role": member["role"]}
-    if member["role"] != "viewer":
-        info.update(await app.one("SELECT code FROM rooms WHERE id = %s", room))
-    return info
-
-
-@route("GET", "/api/rooms/{room}/films")
-async def room_films(app, req, who, room):
-    """What there is to choose from. Viewers only see it while there is a vote about it."""
-    member, live = await app.member(who, room), await app.room(room)
-    if member["role"] == "viewer" and live.votes is None:
-        raise Reject(403, "There is no vote open.")
-    return {"films": await app.all(
-        "SELECT id::text, title, duration FROM media WHERE state = 'ready' AND NOT remove "
-        "ORDER BY added_at DESC, position")}
-
-
-@route("GET", "/api/rooms/{room}/film")
-async def room_film(app, req, who, room):
-    """Title and subtitles of whatever the room is showing now."""
-    await app.member(who, room)
-    media = (await app.room(room)).playback.media_id
-    film = media and await app.one("SELECT id, title, duration, subs FROM media WHERE id = %s", media)
-    return {"film": film and {**film, "src": app.film_address(who, media)}}
-
-
-@route("GET", "/api/rooms/{room}/events")
-async def room_events(app, req, who, room):
-    member = await app.member(who, room)
-    live = await app.room(room)
-    stream = live.join(member)
-    if stream is None:
-        raise Reject(503, "This room is full.")
-    live.came_from(member["id"], auth.network_of(req.ip))
-    return EventStream(stream.events(), lambda: live.leave(stream))
-
-
-@route("POST", "/api/rooms/{room}/control")
-async def room_control(app, req, who, room):
-    await app.controller(who, room)
-    data, live, now = req.json(), await app.room(room), rooms.now_ms()
-    action = data.get("do")
-    if action == "play":
-        live.play(now)
-    elif action == "pause":
-        live.playback.pause(now)
-    elif action == "seek":
-        to = data.get("to")
-        if isinstance(to, bool) or not isinstance(to, (int, float)) or to != to:
-            raise Reject(400, "Seek needs a time in seconds.")
-        live.playback.seek(min(to, 1e6), now)
-    elif action == "load":
-        film = await app.ready_media(data.get("media"))
-        live.load(film["id"], film["duration"], now, film["quiet"])
-        live.close_vote()
-    else:
-        raise Reject(400, "Unknown control.")
-    live.announce(now)
-    await app.save(live)
-    return live.state()
-
-
-@route("POST", "/api/rooms/{room}/break")
-async def room_break(app, req, who, room):
-    """Intermissions: a rule for every film, a single one, or a change to one."""
-    await app.controller(who, room)
-    data, live, now = req.json(), await app.room(room), rooms.now_ms()
-    minutes = data.get("minutes", 10)
-    if type(minutes) is not int or not 1 <= minutes <= rooms.LONGEST / 60:
-        raise Reject(400, "An intermission lasts between 1 and 60 minutes.")
-    problem = live.intermission(data.get("when"), minutes * 60, now)
-    if problem:
-        raise Reject(409, problem)
-    live.announce(now)
-    await app.save(live)
-    return live.state()
-
-
-@route("POST", "/api/rooms/{room}/condition")
-async def room_condition(app, req, who, room):
-    member = await app.member(who, room)
-    condition = req.json().get("condition")
-    if condition not in ("ok", "buffering", "away"):
-        raise Reject(400, "Unknown condition.")
-    (await app.room(room)).report(member["id"], condition)
-
-
-@route("POST", "/api/rooms/{room}/poll")
-async def room_poll(app, req, who, room):
-    """Start or end a vote on what to watch."""
-    member, live = await app.controller(who, room), await app.room(room)
-    if req.json().get("open") is True:
-        live.open_vote()
-    else:
-        live.close_vote()
-    return live.ballot(member["id"])
-
-
-@route("POST", "/api/rooms/{room}/vote")
-async def room_vote(app, req, who, room):
-    member, live = await app.member(who, room), await app.room(room)
-    film = req.json().get("film")
-    if film is not None:
-        film = (await app.ready_media(film))["id"]
-    if live.votes is None:
-        raise Reject(409, "The vote is over.")
-    live.vote(member["id"], film)
-    return live.ballot(member["id"])
-
-
-@route("POST", "/api/rooms/{room}/chat")
-async def room_chat(app, req, who, room):
-    member, live = await app.member(who, room), await app.room(room)
-    said = text(req.json().get("say"), 300)
-    if not said:
-        raise Reject(400, "Type something first.")
-    if not live.may_talk(member["id"]):
-        raise Reject(429, "Too fast. Wait a moment, then send it again.")
-    line = {"by": member["id"], "name": member["name"], "role": member["role"], "said": said}
-    line["id"] = (await app.one(
-        "INSERT INTO chat (room_id, member, name, role, said) VALUES (%s, %s, %s, %s, %s) RETURNING id",
-        room, *line.values()))["id"]
-    if len(live.chat) == rooms.CHAT_KEPT:
-        await app.run("DELETE FROM chat WHERE room_id = %s AND id <= %s", room, live.chat[0]["id"])
-    live.say(line)
-
-
-# In a room, moderators look after viewers. The host looks after everyone.
-
-@route("POST", "/api/rooms/{room}/unsay")
-async def room_unsay(app, req, who, room):
-    me, live, wanted = await app.controller(who, room), await app.room(room), req.json().get("line")
-    line = next((x for x in live.chat if x["id"] == wanted), None)
-    if not line:
-        raise Reject(404, "That message is already gone.")
-    if me["role"] != "host" and line["role"] != "viewer" and line["by"] != me["id"]:
-        raise Reject(403, "Only the host can delete that.")
-    await app.run("DELETE FROM chat WHERE room_id = %s AND id = %s", room, line["id"])
-    live.unsay(lambda x: x["id"] == line["id"])
-
-
-@route("POST", "/api/rooms/{room}/members/{member}")
-async def change_member(app, req, who, room, member):
-    me, live, action = await app.controller(who, room), await app.room(room), req.json().get("do")
-    host = me["role"] == "host"
-    if action in ("mod", "viewer"):
-        if not host:
-            raise Reject(403, "Only the host chooses moderators.")
-        done = await app.run("UPDATE members SET role = %s WHERE id = %s AND room_id = %s",
-                             action, member, room)
-        live.set_role(member, action)
-    elif action == "remove":
-        done = await app.run("UPDATE members SET removed = true WHERE id = %s AND room_id = %s "
-                             "AND (role = 'viewer' OR %s)", member, room, host)
-        if done:
-            live.remove(member)
-            live.unsay(lambda line: line["by"] == member)
-            await app.run("DELETE FROM chat WHERE room_id = %s AND member = %s", room, member)
-            app.may_watch.clear()
-    else:
-        raise Reject(400, "Unknown change.")
-    if not done:
-        raise Reject(404, "You cannot remove that person." if action == "remove" and not host
-                     else "That person is not in this room.")
-
-
-@route("POST", "/api/rooms/{room}/link", "admin")
-async def new_link(app, req, who, room):
-    """A new link. People already inside stay; the old link stops working."""
-    row = await app.one("UPDATE rooms SET code = %s WHERE id = %s RETURNING code", auth.new_code(8), room)
-    if not row:
-        raise Reject(404, "That room has closed.")
-    (await app.room(room)).link_changed(row["code"])
-    return row
-
-
-@route("POST", "/api/rooms/{room}/close", "admin")
-async def close_room(app, req, who, room):
-    if not await app.run("DELETE FROM rooms WHERE id = %s", room):
-        raise Reject(404, "That room has closed.")
-    app.may_watch.clear()
-    live = app.live.pop(room, None)
-    if live:
-        live.end()
+    return {"code": auth.grouped(code, 5)}
 
 
 async def run():

@@ -1,7 +1,7 @@
 #!/bin/bash
 # From an empty server to a film: starts a new Debian or Ubuntu in a virtual machine, sets
-# Blanketfort up on it with deploy.sh, lets it download two films from a torrent, watches them,
-# restarts it, and erases it again.
+# Blanketfort up on it with deploy.sh, lets it download two films and a show from torrents, watches
+# them, puts this version over the one before it, restarts the server, and erases it all again.
 #
 #   tests/server/run.sh debian13          or ubuntu26.04, or debian12, which is upgraded first
 #
@@ -79,11 +79,20 @@ if [ "$1" = debian12 ]; then
     restart deploy --yes --upgrade-debian
     on_server 'grep PRETTY /etc/os-release; uname -r; systemctl --failed --no-legend; ls /etc/postgresql; grep -q "^VERSION_ID=\"13\"" /etc/os-release'
 fi
-say "Set up as someone who is not root, with nothing chosen"; deploy --yes "${TRY[@]}"
-send; inside tests; inside evening
+LAST=dd2f8f8            # an earlier version. Whatever is on a server that has it must survive this one
+if git -C "$HERE" cat-file -e $LAST 2>/dev/null; then
+    say "An earlier version, set up as someone who is not root, with nothing chosen"
+    mkdir "$WORK/last"; git -C "$HERE/../.." archive $LAST | tar -x -C "$WORK/last"
+    "$WORK/last/deploy.sh" "$WHO@127.0.0.1" --yes "${TRY[@]}" </dev/null
+    send; inside evening
+    say "This version over it, without a restart"; deploy --yes; inside kept
+else
+    say "Set up as someone who is not root, with nothing chosen"; deploy --yes "${TRY[@]}"; send; inside evening
+fi
+inside tests; inside plays_on; inside permissions
 say "A restart, which erases everything"; restart; inside empty
 say "Set up again, to keep things this time"; deploy --yes --persistent "${TRY[@]}"; send; inside evening
 say "A restart"; restart; inside back
-say "Upgrade"; deploy --yes; inside back
+say "The same version once more"; deploy --yes; inside back
 say "Erase"; deploy --destroy --yes; inside gone
 say "All of it works on ${1}"

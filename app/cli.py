@@ -9,7 +9,7 @@ import time
 
 from . import scgi, vpn
 from .config import CONF, RUN, STATE
-from .disk import size
+from .disk import free, size
 
 HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -44,15 +44,24 @@ def films():
     return api("GET", "/api/library")["films"]
 
 
-def pick(rows, wanted, kind="film"):
-    """Find one row by the start of its id, or by part of its title."""
-    found = [r for r in rows if r["id"].startswith(wanted.lower())] or [
+def matching(rows, wanted):
+    """By the start of its id, or by part of its title."""
+    return [r for r in rows if r["id"].startswith(wanted.lower())] or [
         r for r in rows if wanted.lower() in f"{r.get('title') or ''}\n{r.get('name') or ''}".lower()]
-    if len(found) == 1:
-        return found[0]
+
+
+def pick(rows, wanted, kind="title", episodes=False):
+    """What someone means. That is one row, or with `episodes` also several from the same show."""
+    found = matching(rows, wanted)
+    if len(found) == 1 or (episodes and found and found[0].get("show") and len({r.get("show") for r in found}) == 1):
+        return found if episodes else found[0]
     if not found:
         sys.exit(f"No {kind} matches \"{wanted}\". See: sudo fort list")
-    sys.exit(f"\"{wanted}\" matches {len(found)}. Use the short code from: sudo fort list")
+    sys.exit(f"\"{wanted}\" matches {len(found)}. Use the short code from: sudo fort list '{wanted}'")
+
+
+def count(n, thing):
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
 
 
 def news(queue):
@@ -67,7 +76,7 @@ def news(queue):
         if words:
             lines.append((t["id"][:6], t["name"], words))
     for m in queue["media"]:
-        words = {"waiting": "downloaded, waiting to be converted",
+        words = {"waiting": m["error"] or "downloaded, waiting to be converted",
                  "converting": f"converting, {100 * m['progress']:.0f}%",
                  "failed": f"failed: {m['error']}"}[m["state"]]
         lines.append((m["id"][:6], m["title"], words))
@@ -166,31 +175,59 @@ def do_add(options):
             print(f"Ready: {film['title']} ({film['id'][:6]})")
 
 
-def do_list(_options):
+def do_list(options):
+    if options.title:
+        for film in matching(films(), options.title):
+            print(line_of(film))
+        return
     waiting, ready = news(api("GET", "/api/queue")), films()
     for short, name, words in waiting:
         print(f"{short}  {name}\n        {words}")
     if waiting and ready:
         print()
+    shows = {}
     for film in ready:
-        print(f"{film['id'][:6]}  {runtime(film['duration'])}  {film['title']}  ({size(film['size'])})")
+        shows.setdefault(film["show"] or film["id"], []).append(film)
+    for some in shows.values():
+        if len(some) == 1:
+            print(line_of(some[0]))
+        else:
+            print(f"  show        {some[0]['show']}, {count(len(some), 'episode')}  ({size(sum(f['size'] for f in some))})")
+    if len(shows) < len(ready):
+        print("\nThe episodes of a show: sudo fort list 'part of its name'")
     if not waiting and not ready:
         print("The library is empty. Add something with: sudo fort add 'magnet:?...'")
 
 
+def line_of(film):
+    return f"{film['id'][:6]}  {runtime(film['duration'])}  {film['title']}  ({size(film['size'])})"
+
+
 def do_rename(options):
-    film = pick(films(), options.film)
-    api("POST", f"/api/media/{film['id']}/rename", {"title": options.title})
-    print(f"{film['title']} is now called {options.title}.")
+    some = pick(films(), options.film, episodes=True)
+    if len(some) == 1:
+        api("POST", f"/api/media/{some[0]['id']}/rename", {"title": options.title})
+    elif options.film.lower() in some[0]["show"].lower():
+        api("POST", "/api/shows/rename", {"ids": [film["id"] for film in some], "name": options.title})
+    else:
+        sys.exit(f"\"{options.film}\" matches {len(some)}. Use the short code from: sudo fort list '{options.film}'")
+    print(f"{some[0]['title'] if len(some) == 1 else some[0]['show']} is now called {options.title}.")
 
 
 def do_remove(options):
     queue = api("GET", "/api/queue")
     rows = [dict(r, kind="media") for r in films() + queue["media"]]
     rows += [dict(r, kind="torrents") for r in queue["torrents"] if r["state"] != "converting"]
-    row = pick(rows, options.film)
-    api("POST", f"/api/{row['kind']}/{row['id']}/remove")
-    print(f"Removed {row.get('title') or row['name']}.")
+    some = pick(rows, options.film, episodes=True)
+    if len(some) == 1:
+        api("POST", f"/api/{some[0]['kind']}/{some[0]['id']}/remove")
+        print(f"Removed {some[0].get('title') or some[0]['name']}.")
+        return
+    what = f"{len(some)} episodes of {some[0]['show']}"
+    if not options.yes and not (sys.stdin.isatty() and input(f"Remove {what}? [y/N] ").lower().startswith("y")):
+        sys.exit(f"Nothing was removed. To remove all {what} without a question, add --yes.")
+    api("POST", "/api/shows/remove", {"ids": [film["id"] for film in some]})
+    print(f"Removed {what}.")
 
 
 def do_link(options):
@@ -200,9 +237,9 @@ def do_link(options):
 
 
 def do_room(options):
-    film = pick(films(), options.film) if options.film else None
+    film = pick(films(), options.film, episodes=True)[0] if options.film else None       # of a show, the first
     made = api("POST", "/api/rooms", {"media": film and film["id"], "name": options.name})
-    print(f"{site()}/room#{made['code']}\n"
+    print(f"{site()}/room#{made['code']}\n" + (f"It starts with {film['title']}. " if film else "") +
           "Send this link to everyone. Open it while signed in as the host to run the room.")
 
 
@@ -226,8 +263,9 @@ def do_close(options):
 
 
 def do_invite(options):
-    made = api("POST", "/api/invites", {"label": options.label})
-    print(f"{site()}/#{made['code']}\nWhoever has this link can browse and watch the whole library.")
+    made = api("POST", "/api/invites", {"label": options.label, "cohost": options.cohost})
+    print(f"{site()}/#{made['code']}\n" + ("Whoever opens this link first becomes a co-host: they can add and remove titles and open rooms."
+          if options.cohost else "Whoever has this link can browse and watch the whole library."))
 
 
 def do_public(options):
@@ -236,8 +274,8 @@ def do_public(options):
           else "A code is needed again. Stream links made before now have stopped working.")
 
 
-def do_passphrase(_options):
-    print(api("POST", "/api/passphrase")["passphrase"])
+def do_hostcode(_options):
+    print(api("POST", "/api/hostcode")["code"])
 
 
 def service(name):
@@ -266,8 +304,9 @@ def do_status(_options):
               "To try Let's Encrypt again: sudo systemctl start blanketfort-tls")
     elif found := re.search(r"notAfter=(.+)", shown):
         print(f"The certificate is valid until {found[1]} and renews by itself.")
-    disk = os.statvfs(STATE)
-    print(f"{size(disk.f_bavail * disk.f_frsize)} of {size(disk.f_blocks * disk.f_frsize)} is free.")
+    if "Web app" not in broken and "Database" not in broken:
+        print(f"There is room for about {size(api('GET', '/api/queue')['disk']['left'] / 2)} more. {size(free())} of the disk "
+              "is free, but a film needs twice its size until it is playable.")
     if os.path.exists("/run/reboot-required"):
         print("A system update wants a restart." + (" In ephemeral mode that erases everything."
                                                    if CONF["MODE"] == "ephemeral" else ""))
@@ -294,36 +333,40 @@ def main():
         return vpn.command(sys.argv[2:])
     parser = argparse.ArgumentParser(
         prog=os.path.basename(sys.argv[0]), description="A cinema on a server you can throw away.",
-        epilog="Films and rooms can be named by their short code or by part of their title.")
+        epilog="Titles and rooms can be named by their short code or by part of their name.")
     actions = parser.add_subparsers(dest="action", metavar="COMMAND")
 
-    def action(name, function, words, *arguments):
-        sub = actions.add_parser(name, help=words, description=words)
+    def action(name, function, words, *arguments, was=()):
+        sub = actions.add_parser(name, help=words, description=words, aliases=was)
         sub.set_defaults(run=function)
         for flags, details in arguments:
             sub.add_argument(*flags, **details)
 
-    film = (["film"], {"help": "short code or part of the title"})
+    film = (["film"], {"metavar": "title", "help": "short code or part of the title"})
+    show = (["film"], {"metavar": "title", "help": "short code, part of the title, or the name of a show"})
     action("status", do_status, "is everything running?")
     action("add", do_add, "add a magnet link, .torrent address or .torrent file",
            (["link"], {}), (["--wait"], {"action": "store_true", "help": "stay until it is ready to watch"}))
     action("choose", do_choose, "say which videos to get, when a torrent holds more than one",
            (["download"], {"help": "short code or part of the name"}),
            (["numbers"], {"nargs": "*", "help": "for example 1-3,7 or all. Left out, it shows the list and asks"}))
-    action("list", do_list, "downloads in progress and films in the library")
-    action("rename", do_rename, "change a film's title", film, (["title"], {}))
-    action("remove", do_remove, "delete a film, or stop a download", film)
-    action("link", do_link, "make a stream link for mpv, VLC or a TV", film,
+    action("list", do_list, "downloads in progress and the library",
+           (["title"], {"nargs": "?", "help": "part of a title or show, to see just those"}))
+    action("rename", do_rename, "change a title, or the name of a show", show, (["title"], {"metavar": "new"}))
+    action("remove", do_remove, "delete a title or a show, or stop a download", show,
+           (["--yes"], {"action": "store_true", "help": "do not ask"}))
+    action("link", do_link, "make a raw stream link for mpv, VLC or a TV", film,
            (["--hours"], {"type": int, "default": 12, "help": "how long it works (default 12)"}))
     action("room", do_room, "open a group room and print its link",
-           (["film"], {"nargs": "?", "help": "short code or part of the title"}), (["--name"], {"default": ""}))
+           (["film"], {"metavar": "title", "nargs": "?", "help": "what to start with"}), (["--name"], {"default": ""}))
     action("rooms", do_rooms, "list open rooms and their links")
     action("close", do_close, "close a room", (["room"], {}))
     action("invite", do_invite, "make a link that lets someone browse the library",
+           (["--cohost"], {"action": "store_true", "help": "also let them add titles and open rooms. Works once"}),
            (["--label"], {"default": "", "help": "a note to yourself"}))
     action("public", do_public, "let anyone watch without a code, or stop that",
            (["state"], {"choices": ["on", "off"]}))
-    action("passphrase", do_passphrase, "replace the host's passphrase and sign the host out everywhere")
+    action("hostcode", do_hostcode, "make a new host code, and sign the host out everywhere", was=["passphrase"])
     action("domain", do_domain, "move the site to your own domain name",
            (["name"], {"nargs": "?", "help": "for example cinema.example.org, or none to go back to the IP address"}))
     action("vpn", None, "send downloads through Mullvad, IVPN or a WireGuard file")

@@ -9,7 +9,22 @@
 <script type="module" src="/static/watch.js"></script>
 </head>
 <body class="dark solo">
-<header><h1 id="title"></h1><a href="/">All films</a></header>
-<video id="video" controls autoplay playsinline></video>
+<header>
+  <h1 id="title"></h1>
+  <div>
+    <label id="after" hidden>After this <select id="how">
+      <option value="next">Next episode</option><option value="random">Random episode</option><option value="off">Stop</option>
+    </select></label>
+    <a href="/">Library</a>
+  </div>
+</header>
+<div class="screen">
+  <video id="video" controls autoplay playsinline></video>
+  <div class="interval" id="upnext" hidden>
+    <div class="line"><h2 class="letters">Up next</h2><span class="count" id="count" role="timer"></span></div>
+    <p class="what" id="what"></p>
+    <div><button class="do" id="now" type="button">Play now</button><button class="also" id="stay" type="button">Stop here</button></div>
+  </div>
+</div>
 </body>
 </html>

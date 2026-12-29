@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import auth, contents, links, rooms, scgi, subtitles, titles
+from app import auth, contents, disk, links, rooms, scgi, subtitles, titles
 
 
 class Links(unittest.TestCase):
@@ -135,6 +135,7 @@ class Titles(unittest.TestCase):
                 "Show.Name.S01E02.PROPER.1080p.WEB.h264-GRP[eztv.re].mkv": "Show Name S01E02",
                 "Show Name - 1x02 - The Thing.avi": "Show Name S01E02 The Thing",
                 "Show.Name.2019.S01E02E03.1080p": "Show Name (2019) S01E02-E03",
+                "Late.Show.2015.07.22.Some.Guest.720p.HDTV.x264-GRP.mkv": "Late Show 2015-07-22 Some Guest",
                 "Show.Name.S02.COMPLETE.720p.WEBRip.x264-GRP[TGx]": "Show Name S02",
                 "[Group] Title - 03 [1080p][AB12CD34].mkv": "Title 03",
                 "[Group] Title no Anata e - 03v2 (1080p) [AB12CD34].mkv": "Title no Anata e 03"}.items():
@@ -157,6 +158,71 @@ class Titles(unittest.TestCase):
         for piece in ("a.", "(", "[", "www.", "s1e1", "1x", " - ", "[a]", "2001 ", "web ", "a-", "{ }", "S.", "e ", "\u0301"):
             titles.title_from(piece * 400)
         self.assertLess(time.monotonic() - started, 2)
+
+
+class Shows(unittest.TestCase):
+    """Newest first, as the database gives them."""
+
+    def shelve(self, *names):
+        self.shelf = titles.shelve([{"id": name, "title": name} for name in names])
+        return [(one["show"], one["season"], one["number"], one["name"]) for one in self.shelf]
+
+    def follow(self, name, how="next", seen=()):
+        found = titles.following(self.shelf, name, how, seen)
+        return found and found["title"]
+
+    def test_a_show_stands_in_one_place_in_order(self):
+        self.assertEqual(self.shelve(
+            "Metropolis (1927)", "Fog S02E10 Last", "Fog S02E02 Rain", "Lone (1998)", "fog S01E01-E02 Pilot", "Fog: Gag Reel",
+            "Fog S00E01 Christmas", "Fog S1E3"), [
+            ("", "", "", ""), ("fog", "Season 1", "1-2", "Pilot"), ("fog", "Season 1", "3", ""), ("fog", "Season 2", "2", "Rain"),
+            ("fog", "Season 2", "10", "Last"), ("fog", "Specials", "1", "Christmas"), ("fog", "Extras", "", "Gag Reel"), ("", "", "", "")])
+        self.assertEqual([one["title"] for one in self.shelf if not one["show"]], ["Metropolis (1927)", "Lone (1998)"])
+
+    def test_numbers_without_a_season(self):
+        self.assertEqual(self.shelve("River 11", "River 02", "River 01 - Spring"),
+                         [("River", "Episodes", "1", "Spring"), ("River", "Episodes", "2", ""), ("River", "Episodes", "11", "")])
+        self.assertEqual({one[0] for one in self.shelve("Toy Boat 3", "Toy Boat 2", "Blade 2049", "E12", "S01E01", "Moth (2011)")}, {""})
+        self.assertEqual(self.shelve("Late Show 2015-07-23", "Late Show 2015-07-22 Guest"),
+                         [("Late Show", "2015", "07-22", "Guest"), ("Late Show", "2015", "07-23", "")])
+
+    def test_a_film_with_the_name_of_a_show_is_not_an_extra(self):
+        self.assertEqual(self.shelve("Star Boat: The Journey (1979)", "Star Boat S01E01", "Star Boat (1966) S01E01", "Fog (2005) S01E01", "Fog: Bloopers"),
+                         [("", "", "", ""), ("Star Boat", "Season 1", "1", ""), ("Star Boat (1966)", "Season 1", "1", ""),
+                          ("Fog (2005)", "Season 1", "1", ""), ("Fog (2005)", "Extras", "", "Bloopers")])
+
+    def test_what_comes_next(self):
+        self.shelve("Fog S01E01", "Fog S01E02", "Fog S01E02 again", "Fog S02E01", "Fog S00E01", "Fog: Extra", "Moth (2011)", "Lone S01E01")
+        self.assertEqual([self.follow(name) for name in ("Fog S01E01", "Fog S01E02", "Fog S02E01", "Fog S00E01", "Fog: Extra", "Moth (2011)", "gone")],
+                         ["Fog S01E02", "Fog S02E01", None, None, None, None, None])
+        self.assertEqual({self.follow("Fog S01E01", "random") for _ in range(60)}, {"Fog S01E02", "Fog S01E02 again", "Fog S02E01"})
+        self.assertEqual(self.follow("Fog S01E01", "random", ["Fog S01E02", "Fog S01E02 again"]), "Fog S02E01")
+        self.assertIn(self.follow("Fog S02E01", "random", [one["id"] for one in self.shelf]), ("Fog S01E01", "Fog S01E02", "Fog S01E02 again"))
+        self.assertIsNone(self.follow("Lone S01E01", "random"))
+
+    def test_another_name_for_a_show(self):
+        self.assertEqual([titles.renamed(title, "Mist") for title in ("Fog (2005) S01E01-E02 Pilot", "Fog: Gag Reel", "Fog 02 - Rain", "Fog 2015-07-22 x")],
+                         ["Mist S01E01-E02 Pilot", "Mist: Gag Reel", "Mist 02 - Rain", "Mist 2015-07-22 x"])
+
+    def test_hostile_titles(self):
+        self.shelve(*{(piece * 200)[:200] for piece in ("S01E01 ", "a 1 - ", ": ", "x E1 ", "² ", "1²", "- ", "٣ ", " ")}, "Odd S01E01 ²", "Odd S01E02 1²3")
+
+
+class Disk(unittest.TestCase):
+    def test_a_film_needs_twice_its_size_and_a_season_much_less(self):
+        self.assertEqual(disk.need([(10, 10)]), 20)
+        self.assertEqual(disk.need([(1, 1)] * 24), 26)
+        self.assertEqual(disk.need([(10, 10), (1, 1), (1, 1)]), 23)
+
+    def test_copies_that_get_larger(self):
+        self.assertEqual([disk.kept(name, 10) for name in ("Fog.S01.1080p.WEB.x265-GRP/a.mkv", "Fog 2160p HEVC", "Fog.1080p.H.264.mkv", "Navy1.mkv")],
+                         [20, 10, 10, 10])
+        self.assertEqual(disk.need([(1, 2)] * 24), 50)
+
+    def test_it_shrinks_as_the_work_gets_done(self):
+        self.assertEqual([disk.to_come([(10, 10, done)]) for done in (0, 0.5, 1)], [10, 5, 0])
+        self.assertEqual(disk.to_come([]), 0)
+        self.assertEqual(disk.to_come([(4, 4, 0.5), (4, 4, 0), (4, 4, 0)]), 6)
 
 
 class Subtitles(unittest.TestCase):
@@ -203,16 +269,17 @@ class Subtitles(unittest.TestCase):
 
 
 class Auth(unittest.TestCase):
-    def test_passphrase(self):
-        stored = auth.hash_passphrase("CORRECT", log_n=10)
-        self.assertTrue(auth.check_passphrase("CORRECT", stored))
-        self.assertFalse(auth.check_passphrase("WRONG", stored))
-        self.assertFalse(auth.check_passphrase("CORRECT", "garbage"))
+    def test_host_code(self):
+        stored = auth.hash_code("CORRECT", log_n=10)
+        self.assertTrue(auth.check_code("CORRECT", stored))
+        self.assertFalse(auth.check_code("WRONG", stored))
+        self.assertFalse(auth.check_code("CORRECT", "garbage"))
         self.assertNotIn("CORRECT", stored)
 
     def test_codes_survive_retyping(self):
         code = auth.new_code(12)
         self.assertEqual(auth.clean_code(f" {auth.grouped(code).lower()} "), code)
+        self.assertEqual(auth.clean_code(f"https://cinema.example.org/room#{code}"), code)
 
     def test_signed_links(self):
         key, media = "11" * 32, "aaaa"
@@ -262,8 +329,21 @@ class Playback(unittest.TestCase):
         self.p.play(0)
         self.p.settle(10**7)
         self.assertEqual((self.p.playing, self.p.pos), (False, 100))
+        self.assertTrue(self.p.over(10**7))
         self.p.play(10**7)
         self.assertEqual((self.p.playing, self.p.pos), (True, 0))
+
+    def test_when_the_end_comes(self):
+        self.assertIsNone(self.p.ends())
+        self.p.play(0)
+        self.assertEqual(self.p.ends(), rooms.LEAD_MS + 100_000)
+        self.p.rest(30, 0, after=50)
+        self.assertEqual(self.p.ends(), rooms.LEAD_MS + 130_000)
+        for now in (20_000, rooms.LEAD_MS + 60_000, rooms.LEAD_MS + 100_000):     # before, during and after the break
+            self.p.settle(now)
+            self.assertAlmostEqual(self.p.ends(), rooms.LEAD_MS + 130_000)
+        self.assertFalse(self.p.over(self.p.ends() - 1000))
+        self.assertTrue(self.p.over(self.p.ends()))
 
     def test_nothing_plays_without_a_film(self):
         empty = rooms.Playback()
@@ -465,6 +545,46 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         self.room.load(None, 0, 0)
         self.assertTrue(self.room.intermission("now", 300, 0))
 
+    async def test_what_is_put_on_has_used_up_its_votes(self):
+        self.join("1", "Ana")
+        self.room.open_vote(0)
+        self.room.vote("1", "x")
+        self.room.vote("2", "y")
+        self.room.load("x", 100, 0)
+        self.assertEqual(self.room.ballot("1"), {"open": True, "counts": {"y": 1}, "mine": None})
+
+    async def test_the_countdown(self):
+        coming = {"id": "n", "title": "Next", "by": "next"}
+        ana = self.join("1", "Ana")
+        self.room.prepare(coming, True, 0)
+        self.assertIsNone(self.room.starts)                     # the film has not even begun
+        self.assertEqual(ana.latest["state"]["upcoming"], coming)
+        self.room.play(0)
+        self.room.prepare(coming, True, 200_000)
+        self.assertEqual(self.room.starts, 200_000 + 1000 * rooms.COUNTDOWN)
+        self.room.prepare(coming, True, 205_000)                # looking again changes nothing
+        self.assertEqual(self.room.starts, 200_000 + 1000 * rooms.COUNTDOWN)
+        self.room.open_vote(210_000)                            # but a vote gets time to happen
+        self.assertEqual(self.room.starts, 210_000 + 1000 * rooms.VOTE_COUNTDOWN)
+        self.room.prepare({**coming, "id": "o"}, True, 215_000)  # something else takes the lead, in good time
+        self.assertEqual(self.room.starts, 210_000 + 1000 * rooms.VOTE_COUNTDOWN)
+        for second in range(238, 400, 3):                       # or at the last moment, again and again
+            if self.room.starts > 1000 * second:
+                self.room.prepare({**coming, "id": str(second)}, True, 1000 * second)
+                self.assertTrue(self.room.starts >= 1000 * min(second + rooms.COUNTDOWN, 200 + rooms.LONGEST_COUNTDOWN))
+        self.assertEqual(self.room.starts, 1000 * (200 + rooms.LONGEST_COUNTDOWN))
+        self.room.touch(stay=True)
+        self.room.prepare(coming, True, 220_000)
+        self.assertIsNone(self.room.starts)
+        self.room.touch()
+        self.room.prepare(None, True, 220_000)
+        self.assertIsNone(self.room.starts)
+
+    async def test_nothing_starts_for_an_empty_room(self):
+        self.room.play(0)
+        self.room.prepare({"id": "n", "title": "Next", "by": "next"}, True, 200_000)
+        self.assertIsNone(self.room.starts)
+
     async def test_talking_too_fast(self):
         now = [0.0]
         pace = rooms.Pace(3, 2, clock=lambda: now[0])
@@ -475,11 +595,20 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
     async def test_voting(self):
         ana, ben = self.join("1", "Ana"), self.join("2", "Ben")
         self.assertEqual(ana.latest["vote"], {"open": False})
-        self.room.open_vote()
+        self.room.open_vote(0)
         for who, film in (("1", "x"), ("2", "x"), ("3", "y"), ("2", "y"), ("3", None)):
             self.room.vote(who, film)
         self.assertEqual(self.room.ballot("1"), {"open": True, "counts": {"x": 1, "y": 1}, "mine": "x"})
+        self.assertEqual(self.room.leader(), "x")               # it got there first
+        self.room.vote("4", "y")
+        self.assertEqual(self.room.standing(), [("y", 2), ("x", 1)])
+        self.room.vote("1", "y")                                # someone changes their mind
+        self.room.vote("1", "x")
+        self.room.vote("4", "x")
+        self.room.vote("5", "y")
+        self.assertEqual(self.room.standing(), [("x", 2), ("y", 2)])
         self.room.remove("1")
+        self.room.film_gone("x")
         self.room.film_gone("y")
         self.assertEqual(self.room.ballot("2"), {"open": True, "counts": {}, "mine": None})
         self.room.close_vote()

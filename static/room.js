@@ -1,12 +1,13 @@
 // Watching together. The server says where the film is; this page keeps the video there.
 
-import { addTracks, api, clockTime, copy, el, fill, sure, trackName } from "/static/common.js";
+import { addTracks, api, clockTime, copy, el, fill, memory, put, roleName, sure, trackName } from "/static/common.js";
 import { createBallot } from "/static/ballot.js";
 import { createChat } from "/static/chat.js";
 import { createInterval } from "/static/interval.js";
-import { createPeople, personButtons } from "/static/people.js";
+import { above, createPeople, personButtons } from "/static/people.js";
 import { Clock, correction, momentAt } from "/static/sync.js";
 import { createTV } from "/static/tv.js";
+import { createUpNext } from "/static/upnext.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
@@ -17,11 +18,13 @@ const narrow = window.matchMedia("(max-width: 620px), (max-width: 1000px) and (o
 let code = location.hash.slice(1);
 let seated = false;     // came back through a link that has changed since, so there is no name to give
 let room = null;        // {id, name, you, role, code}
-let state = null;       // {media, duration, playing, pos, at, breaks, plan, rest} from the server
+let state = null;       // {media, duration, playing, pos, at, breaks, plan, rest, follow, upcoming, starts} from the server
 let interval = false;   // an intermission is on
 let vote = { open: false };
 let title = "";         // of the film that is on
 let finished = false;   // the film has run to its end
+let ended = 0;          // when that was noticed
+let answered = false;   // and whether the server has said what follows
 let everyone = [];      // who is here
 let loaded = null;      // id of the film in the video element
 let nudging = false;
@@ -38,13 +41,10 @@ let dragging = false;
 let over = false;
 
 const canControl = () => room.role !== "viewer";
+const isCrew = () => room.role === "host" || room.role === "cohost";
+const resting = () => !state || !state.media || (finished && !state.starts);     // nothing runs, and nothing is about to
 
 // Joining
-
-const memory = {        // private browsing may refuse storage, which only costs some retyping
-  get(key) { try { return localStorage.getItem("blanketfort-" + key) || ""; } catch (refused) { return ""; } },
-  set(key, value) { try { localStorage.setItem("blanketfort-" + key, value); } catch (refused) { /* fine */ } },
-};
 
 async function arrive() {
   if (!code) { location.href = "/"; return; }
@@ -103,8 +103,11 @@ function listen() {
     const first = !state;
     state = fresh;
     changed = performance.now();
-    finished = false;
-    if (state.media !== loaded) await load(state.media);
+    if (state.media !== loaded) {
+      finished = false;
+      if (state.media && narrow.matches && shown === "films") open("chat");       // the choice has been made
+      await load(state.media);
+    }
     intermission.set(state);
     follow();
     arrange();
@@ -120,8 +123,10 @@ function listen() {
     const before = room.role;
     room = await api("GET", "/api/rooms/" + room.id);
     showRoom();
-    if (room.role === "mod") chat.note("You’re a moderator now. You can run the film and remove people.");
-    else if (before === "mod") chat.note("You’re no longer a moderator.");
+    const now = { mod: "You’re a moderator now. You can play, pause, pick what’s on and remove guests.",
+      cohost: "You’re a co-host now. You can also add and remove titles and open rooms, in the library." }[room.role];
+    chat.note(now || "You’re no longer a " + roleName[before].toLowerCase() + ".",
+      room.role === "cohost" && el("a.also", { href: "/", target: "_blank" }, "Go there"));
   });
   on("vote", (fresh) => {
     const opened = fresh.open && !vote.open;
@@ -231,8 +236,12 @@ function follow() {
   if (soon > 0 && soon < 0.26) setTimeout(follow, soon * 1000 + 1);       // on the dot, on every screen
   showTime(target);
   intermission.draw(state, moment);
+  upNext(state, moment, now);
   report();
-  const done = Boolean(state.media) && target >= state.duration - 0.25;
+  // At the end, wait a moment for the server to say when the next one starts, if there is one.
+  if (!state.media || target < state.duration - 0.25) { ended = 0; answered = false; } else if (!ended) ended = performance.now();
+  if (state.starts) answered = true;
+  const done = ended > 0 && (!state.upcoming || answered || performance.now() - ended > 1500);
   if (done !== finished) { finished = done; arrange(); }
   if (!state.media || video.readyState === 0) return;
 
@@ -269,8 +278,8 @@ function follow() {
 
 function tell() {
   if (over) return;
-  if (interval) notice("");
-  else if (!state.media) notice(choosing() ? "" : "Waiting for the host to pick a film");
+  if (interval || state.starts) notice("");
+  else if (!state.media) notice(choosing() ? "" : "Waiting for the host to pick something");
   else if (finished) notice(choosing() ? "" : "The end");
   else if (blocked && state.playing) {
     if (!$("notice").querySelector("button")) {
@@ -309,6 +318,10 @@ const control = (action) => telling(api("POST", path("/control"), action));
 const here = () => momentAt(state, clock.now()).pos;
 const toggle = () => { blocked = false; control({ do: state.playing && !interval ? "pause" : "play" }); };
 $("play").onclick = $("resume").onclick = toggle;
+$("upNow").onclick = () => control({ do: "next" });
+$("upStay").onclick = () => control({ do: "stay" });
+$("upVote").onclick = () => open("films");
+sure($("skip"), "Skip the rest?", () => control({ do: "next" }));
 $("back").onclick = () => control({ do: "seek", to: here() - 10 });
 $("ahead").onclick = () => control({ do: "seek", to: here() + 10 });
 $("seek").oninput = () => { dragging = true; showTime(Number($("seek").value)); };
@@ -318,7 +331,7 @@ $("mute").onclick = () => { video.muted = !video.muted; };
 video.onvolumechange = () => $("mute").setAttribute("aria-pressed", String(video.muted));
 $("subs").onchange = () => {
   const picked = $("subs").selectedOptions[0];
-  memory.set("subtitles", Number($("subs").value) < 0 ? "" : picked.textContent);    // for the next film
+  memory.set("subtitles", Number($("subs").value) < 0 ? "" : picked.textContent);    // for the next one
   showSubtitles();
 };
 
@@ -347,11 +360,11 @@ document.addEventListener("keydown", (event) => {
   if (keys[event.key]) { event.preventDefault(); keys[event.key](); }
 });
 
-let resting = 0;
+let still = 0;
 function stir() {
   $("stage").classList.remove("idle");
-  clearTimeout(resting);
-  resting = setTimeout(() => $("stage").classList.add("idle"), 2600);
+  clearTimeout(still);
+  still = setTimeout(() => $("stage").classList.add("idle"), 2600);
 }
 ["mousemove", "touchstart", "keydown"].forEach((kind) => document.addEventListener(kind, stir, { passive: true }));
 
@@ -363,15 +376,17 @@ const intermission = createInterval(
     say: (words) => chat.note(words).classList.add("call"),
     act: (when, minutes) => telling(api("POST", path("/break"), { when, minutes }).then((fresh) => {
       if ((when === "half" || when === "hour") && !fresh.breaks.length) {
-        chat.note(fresh.media ? "No intermission left to come in this film. It counts from the next one on."
-          : "Films of an hour or more will have an intermission.");
+        chat.note(fresh.media ? "There is none left to come in this one. It counts from the next one on."
+          : "Whatever lasts an hour or more will have an intermission.");
       }
     })),
     // An iPhone's own full screen shows nothing but the picture, so it would seem stuck.
     begins: () => { if (video.webkitDisplayingFullscreen && video.webkitExitFullscreen) video.webkitExitFullscreen(); },
   });
 
-// The side: chat, films and people
+const upNext = createUpNext(() => shown !== "films", { board: $("upnext"), title: $("upTitle"), count: $("upCount"), strip: $("soon"), words: $("soonWords") });
+
+// The side: chat, library and people
 
 let shown = "chat";
 let unread = 0;
@@ -424,25 +439,28 @@ const chat = createChat(
     const mine = message.by === room.you;
     const person = everyone.find((one) => one.id === message.by) || { id: message.by, name: message.name, role: message.role };
     const buttons = mine ? [] : personButtons(room.role, person, changePerson);
-    if (room.role === "host" || (canControl() && (mine || message.role === "viewer"))) {
+    if (canControl() && (mine || above(room.role, message.role))) {
       buttons.push(el("button.also", { type: "button",
         onclick: () => telling(api("POST", path("/unsay"), { line: message.id })) }, "Delete message"));
     }
     return buttons;
   });
 
-// Choosing a film. With nothing on, the list takes the empty stage. While a film runs, and on
-// small screens, it is a tab beside the chat.
+// Choosing what to watch. With nothing on, the list takes the empty stage. While something runs,
+// and on small screens, it is a tab beside the chat.
 
 const mayChoose = () => canControl() || vote.open;
 const choosing = () => hall.classList.contains("choosing") || (shown === "films" && sideOpen());
 
 const ballot = createBallot($("ballot"),
-  () => ({ control: canControl(), vote, showing: state && state.media, resting: !state || !state.media || finished }),
+  () => ({ control: canControl(), crew: isCrew(), vote, showing: state && state.media, resting: resting(),
+           follow: state && state.follow, upcoming: state && state.upcoming }),
   {
     vote: (film) => telling(api("POST", path("/vote"), { film }).then((fresh) => { vote = fresh; ballot.draw(); })),
     poll: (wanted) => telling(api("POST", path("/poll"), { open: wanted })),
     show: (film) => control({ do: "load", media: film }),
+    next: () => control({ do: "next" }),
+    follow: (how) => control({ do: "follow", how }),
   });
 
 function freshFilms() {
@@ -451,15 +469,16 @@ function freshFilms() {
 
 function arrange() {
   if (!state || over) return;
-  const resting = !state.media || finished;
-  const onStage = resting && mayChoose() && !narrow.matches;
+  const onStage = resting() && mayChoose() && !narrow.matches;
   const before = choosing();
   if (onStage && $("ballot").parentNode !== $("stage")) $("stage").insertBefore($("ballot"), $("desk"));
   if (!onStage && $("ballot").parentNode === $("stage")) $("filmsPanel").append($("ballot"));
+  if (narrow.matches) $("tabs").append($("role")); else $("top").insertBefore($("role"), $("top").firstChild);
   hall.classList.toggle("choosing", onStage);
   hall.classList.toggle("nofilm", !state.media);
   hall.classList.toggle("asking", vote.open);
   $("filmsTab").hidden = onStage || !mayChoose();
+  $("upVote").hidden = !vote.open;
   if (shown === "films" && $("filmsTab").hidden) shown = "chat";
   showTabs();
   if (choosing() && !before) freshFilms();
@@ -470,10 +489,9 @@ narrow.addListener(arrange);
 
 let voteNote = null;
 function callToVote() {
-  const resting = !state || !state.media || finished;
-  if (narrow.matches && resting && !$("words").value) open("films");
+  if (narrow.matches && resting() && !$("words").value) open("films");
   const button = el("button.also", { type: "button", onclick: () => open("films") }, "Vote");
-  voteNote = chat.note("There’s a vote on what to watch" + (resting ? "." : " next."), resting && !narrow.matches ? null : button);
+  voteNote = chat.note("There’s a vote on what to watch" + (resting() ? "." : " next."), resting() && !narrow.matches ? null : button);
 }
 
 // A phone's keyboard covers the lower half of the page. This keeps the film and the last few
@@ -520,15 +538,17 @@ function showFilm(film) {
 // What someone may do here decides which controls exist for them.
 function showRoom() {
   hall.classList.toggle("guest", !canControl());
+  put($("role"), roleName[room.role]);
   $("showing").textContent = title || room.name;
   $("seek").disabled = !canControl();
   $("invite").onclick = () => copy($("invite"), location.origin + "/room#" + room.code);
-  fill($("closing"), room.role === "host" && el("p", {}, "Moderators can run the film and remove people."),
+  fill($("closing"), isCrew() && el("p", {}, "Moderators can play, pause, pick what’s on and remove guests." +
+      (room.role === "host" ? " Co-hosts can also add and remove titles and open their own rooms." : "")),
     canControl() && el("p", {}, "To join from a TV with a web browser, open ", el("b", {}, location.host), " there and type ",
       el("b", {}, room.code.slice(0, 4) + " " + room.code.slice(4)), "."),
-    room.role === "host" && sure(el("button.also", { type: "button" }, "Change the link"), "The old link stops working. Change it?",
+    isCrew() && sure(el("button.also", { type: "button" }, "Change the link"), "The old link stops working. Change it?",
       () => telling(api("POST", path("/link")).then(() => chat.note("The link has changed. People already here can stay.")))),
-    room.role === "host" && sure(el("button.also.grave", { type: "button" }, "Close room"), "Close it for everyone?",
+    isCrew() && sure(el("button.also.grave", { type: "button" }, "Close room"), "Close it for everyone?",
       () => api("POST", path("/close")).then(() => { location.href = "/"; })));
   chat.redraw();
   showPeople(everyone, room);

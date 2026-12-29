@@ -1,10 +1,8 @@
 // The conversation beside the film. Messages are plain text: nothing in one can be clicked.
 
-import { el, fill } from "/static/common.js";
+import { el, fill, roleName } from "/static/common.js";
 
 const KEPT = 500;        // as many as the server keeps
-
-export const roleName = { host: "Host", mod: "Moderator", viewer: "" };
 
 // `parts` are the elements on the page. `send` posts a message. `actions` gives the buttons for
 // looking after a message, or none for someone who may not.
@@ -26,7 +24,7 @@ export function createChat(parts, send, actions) {
     const name = buttons.length
       ? el("button.by.tint-" + message.tint, { type: "button", onclick: (event) => unfold(event.target, message) }, message.name)
       : el("b.by.tint-" + message.tint, {}, message.name);
-    const item = el("li", {}, name, roleName[message.role] && el("small", {}, roleName[message.role]),
+    const item = el("li", {}, name, " ", message.role !== "viewer" && el("small", {}, roleName[message.role] + " "),
       el("span", {}, message.said));
     item.dataset.id = message.id;
     return item;

@@ -7,10 +7,17 @@ const FOLD_FROM = 40;        // with more videos than this, seasons start folded
 const videos = (n) => (n === 1 ? "1 video" : n + " videos");
 const total = (rows) => rows.reduce((sum, row) => sum + row.file.size, 0);
 
-// `files` is [{n, label, group, size, extra}]. `send` is given the numbers of the chosen ones.
-// Tell `fits` how many bytes the disk still has room for.
+// Disk space it takes at most: every playable copy, and the originals of the two that are being
+// made playable. disk.py does the same sum.
+export function need(files) {
+  const sizes = files.map((file) => file.size).sort((a, b) => b - a);
+  return files.reduce((sum, file) => sum + Math.max(file.size, file.kept), 0) + (sizes[0] || 0) + (sizes[1] || 0);
+}
+
+// `files` is [{n, label, group, size, kept, extra}]. `send` is given the numbers of the chosen
+// ones. Tell `fits` how many bytes are left on the disk.
 export function createPicker(files, send) {
-  let room = Infinity;
+  let left = Infinity;
   const rows = files.map((file) => {
     const box = el("input", { type: "checkbox", checked: !file.extra, onchange: update });
     return { file, box, node: el("li", {}, el("label", {}, box, el("span.what", {}, file.label),
@@ -54,11 +61,11 @@ export function createPicker(files, send) {
       group.box.indeterminate = some.length > 0 && some.length < group.inside.length;
       group.count.textContent = some.length + " of " + group.inside.length + (some.length ? ", " + bytes(total(some)) : "");
     }
-    const size = total(picked);
-    go.textContent = picked.length ? "Download " + videos(picked.length) + ", " + bytes(size) : "Download";
-    go.disabled = !picked.length || size > room;
-    const words = size <= room ? "" : "That is too much for this server. There is room for " + bytes(room) +
-      ", because everything is on the disk twice while it is made playable.";
+    const wanted = need(picked.map((row) => row.file));
+    go.textContent = picked.length ? "Download " + videos(picked.length) + ", " + bytes(total(picked)) : "Download";
+    go.disabled = !picked.length || wanted > left;
+    const words = wanted <= left ? "" : "That is too much for this server. It needs " + bytes(wanted) +
+      " while it is made playable, and " + bytes(left) + " is left.";
     if (trouble.textContent !== words) trouble.textContent = words;
   }
   update();
@@ -66,5 +73,5 @@ export function createPicker(files, send) {
     event.preventDefault();
     send(rows.filter((row) => row.box.checked).map((row) => row.file.n));
   } }, quick, ...groups.map((group) => group.node), el("div.total", {}, go, trouble));
-  return { node, fits(bytesLeft) { room = bytesLeft; update(); } };
+  return { node, fits(bytesLeft) { left = bytesLeft; update(); } };
 }

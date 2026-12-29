@@ -1,6 +1,6 @@
 // Intermissions: the reminders, the countdowns on the player and by the chat, and the buttons.
 
-import { clockTime } from "/static/common.js";
+import { clockTime, put } from "/static/common.js";
 
 const REMIND = [300, 60];          // seconds before one starts
 
@@ -10,8 +10,6 @@ function countdown(seconds) {
   const s = Math.ceil(seconds);
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
-
-function put(node, words) { if (node.textContent !== words) node.textContent = words; }
 
 // `parts` are the elements on the page. `say` puts a line in the chat, on this screen only.
 // `act(when, minutes)` asks the server for something. `begins` is called as one starts.
@@ -58,7 +56,7 @@ export function createInterval(parts, { say, act, begins }) {
     const on = moment.left > 0;
     remind(moment.next);
     if (on && !left) { parts.flash.hidden = true; begins(); }
-    if (left > 60 && on && moment.left <= 60) call("The film goes on in 1 minute.");
+    if (left > 60 && on && moment.left <= 60) call("It goes on in 1 minute.");
     left = moment.left;
     whole = on ? Math.max(whole, left) : 0;
     parts.board.hidden = !on;

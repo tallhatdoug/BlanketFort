@@ -30,14 +30,19 @@
       <div class="notice" id="notice" role="status"></div>
       <div class="interval" id="interval" hidden>
         <div class="line"><h2 class="letters">Intermission</h2><span class="count" id="count" role="timer"></span></div>
-        <p>The film goes on by itself.</p>
+        <p>It goes on by itself.</p>
         <div class="control"><button class="do" id="resume" type="button">Resume now</button><button class="also" id="more" type="button">5 more minutes</button></div>
+      </div>
+      <div class="interval" id="upnext" hidden>
+        <div class="line"><h2 class="letters">Up next</h2><span class="count" id="upCount" role="timer"></span></div>
+        <p class="what" id="upTitle"></p>
+        <div><button class="do control" id="upNow" type="button">Play now</button><button class="also control" id="upStay" type="button">Stop here</button><button class="also" id="upVote" type="button" hidden>Vote</button></div>
       </div>
       <p class="flash" id="flash" hidden></p>
     </div>
     <div class="desk" id="desk">
       <div class="bar film">
-        <input class="seek" id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position in the film" disabled>
+        <input class="seek" id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position" disabled>
         <div class="marks" id="marks"></div>
       </div>
       <div class="keys">
@@ -60,10 +65,13 @@
   </section>
 
   <aside class="side" id="side">
-    <div class="top">
+    <div class="top" id="top">
+      <b class="role" id="role"></b>
       <h1 id="showing"></h1>
-      <button class="also control" id="invite" type="button">Copy invite link</button>
-      <button class="also control" id="breaks" type="button" aria-expanded="false" aria-controls="plan">Intermission</button>
+      <div class="tools control">
+        <button class="also" id="invite" type="button">Copy invite link</button>
+        <button class="also" id="breaks" type="button" aria-expanded="false" aria-controls="plan">Intermission</button>
+      </div>
     </div>
     <form class="plan control" id="plan" hidden>
       <label for="rest">Stop for</label>
@@ -77,14 +85,15 @@
         <button class="also" type="button" value="soon">In 5 min</button>
         <button class="also" type="button" value="now">Now</button>
       </div>
-      <p>The film stops for everyone and goes on by itself. Halfway and Every hour also count for the next films.</p>
+      <p>It stops for everyone and goes on by itself. Halfway and Every hour count from now on, for anything of an hour or more.</p>
     </form>
-    <nav class="tabs">
+    <nav class="tabs" id="tabs">
       <button type="button" id="chatTab">Chat</button>
-      <button type="button" id="filmsTab" hidden>Films</button>
+      <button type="button" id="filmsTab" hidden>Library</button>
       <button type="button" id="peopleTab">People</button>
     </nav>
     <p class="next" id="next" hidden><span id="nextWords"></span><button class="also control" id="cancel" type="button">Cancel</button></p>
+    <p class="next" id="soon" hidden><span id="soonWords"></span><button class="also control" id="skip" type="button">Play it now</button></p>
     <p class="wrong" id="trouble" role="alert" hidden></p>
     <section class="panel talk" id="chatPanel">
       <ol class="lines" id="lines" role="log"></ol>

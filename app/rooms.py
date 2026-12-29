@@ -8,6 +8,9 @@ so handing control to a moderator changes nothing about how playback works.
 An intermission is part of that same arithmetic: a point in the film where the position stands
 still for a while. It begins and ends on every screen by itself, whoever is around to press a
 button, and a restart of the server in the middle of it changes nothing.
+
+What follows when a film has run out is settled here too: the leader of the vote, or else another
+episode. It starts after a countdown, unless someone in charge would rather stay.
 """
 
 import asyncio
@@ -27,6 +30,13 @@ LAST_PART = 1200      # no hourly intermission with less than this left to watch
 APART = 1200          # one that somebody asks for replaces planned ones closer than this
 NEAR = 180            # how far one may move to find a quiet moment in the film
 LONGEST = 3600
+
+COUNTDOWN = 15        # seconds between the end of one and the start of the next
+VOTE_COUNTDOWN = 30   # the same during a vote, so that there is time to change it
+LONGEST_COUNTDOWN = 75      # late votes make it longer, but not forever
+GATHER_MS = 2500      # then every screen gets this long to load the beginning
+
+RANK = {"viewer": 0, "mod": 1, "cohost": 2, "host": 3}      # everyone looks after those below them
 
 _OFFSET = time.time() - time.monotonic()
 
@@ -60,6 +70,16 @@ class Playback:
 
     def position(self, now):
         return self.moment(now)[0]
+
+    def over(self, now):
+        """Has the film run to its end?"""
+        return bool(self.media_id) and self.position(now) >= self.duration - 0.25
+
+    def ends(self):
+        """When it will have, if nobody touches anything."""
+        if not self.playing:
+            return None
+        return self.at + 1000 * (self.duration - self.pos + sum(length for start, length in self.breaks))
 
     def settle(self, now):
         """Bring the state up to this moment, and return what is left of an intermission. The one
@@ -214,13 +234,22 @@ def plain(name):
 
 
 class Room:
-    def __init__(self, room_id, name, playback, chat=(), plan=None):
+    def __init__(self, room_id, name, playback, chat=(), plan=None, follow="next"):
         self.id, self.name, self.playback = room_id, name, playback
         self.plan = plan          # {"when": "half" or "hour", "length": seconds}, for every film
+        self.follow = follow      # what comes after an episode: "next", "random" or "off"
+        self.in_show = False      # whether that question makes sense for what is on now
+        self.upcoming = None      # {"id", "title", "by": "vote", "next" or "random"}
+        self.starts = None        # when that does, while the countdown runs
+        self.counting = 0         # since when it runs
+        self.stay = False         # someone stopped the countdown, or nobody was there to see it
+        self.turn = 0             # goes up with everything that someone does to the film
+        self.played = {playback.media_id}       # what was on here, so that random episodes do not repeat
+        self.alarm, self.ring = None, None      # `ring` is called when the film or the countdown runs out
         self.streams = set()
         self.tints = {}           # member id -> which colour their name has, in order of arrival
         self.chat = collections.deque((self.tinted(line) for line in chat), CHAT_KEPT)
-        self.votes = None         # {member id: film id} while a vote is open
+        self.votes = None         # {member id: film id} while a vote is open, oldest first
         self.seen = {}            # member id -> networks they came from. Kept in memory only
         self.barred = set()       # networks of people who were removed, until the link changes
         self.paces, self.pace = {}, Pace(30, 0.1)
@@ -238,16 +267,29 @@ class Room:
     def announce(self, now=None):
         now = now_ms() if now is None else now
         self.playback.settle(now)
+        self.set_alarm(now)
         for stream in self.streams:
             stream.send("state", self.state())
 
     def state(self):
         plan = self.plan or {}
-        return {**self.playback.public(), "plan": plan.get("when"), "rest": plan.get("length")}
+        return {**self.playback.public(), "plan": plan.get("when"), "rest": plan.get("length"),
+                "follow": self.follow if self.in_show else None, "upcoming": self.upcoming,
+                "starts": self.starts and round(self.starts)}
+
+    def touch(self, stay=False):
+        """Somebody does something to the film. That ends a countdown."""
+        self.turn += 1
+        self.starts, self.stay = None, stay
 
     def load(self, media_id, duration, now, quiet=()):
+        self.touch()
         self.playback.load(media_id, duration, now, quiet)
         self.follow_plan(now)
+        self.upcoming, self.in_show = None, False
+        if media_id:
+            self.played.add(media_id)
+            self.film_gone(media_id)             # those votes have done their work
 
     def play(self, now):
         if self.playback.play(now):
@@ -281,6 +323,28 @@ class Room:
             return "Unknown kind of intermission."
         return None
 
+    # What follows
+
+    def set_alarm(self, now):
+        if self.alarm:
+            self.alarm.cancel()
+        when = self.starts or self.playback.ends()
+        self.alarm = self.ring and when and asyncio.get_running_loop().call_later(
+            max(0, when - now) / 1000, self.ring, self)
+
+    def prepare(self, upcoming, in_show, now):
+        """This is what follows. If the film is over already, start counting down to it."""
+        before = self.upcoming, self.in_show, self.starts
+        self.upcoming, self.in_show = upcoming, in_show
+        if not upcoming:
+            self.starts = None
+        elif not self.starts and not self.stay and self.streams and self.playback.over(now):
+            self.starts, self.counting = now + 1000 * (COUNTDOWN if self.votes is None else VOTE_COUNTDOWN), now
+        elif self.starts and before[0] and upcoming["id"] != before[0]["id"]:      # time to see it, and to object
+            self.starts = max(self.starts, min(now + 1000 * COUNTDOWN, self.counting + 1000 * LONGEST_COUNTDOWN))
+        if (self.upcoming, self.in_show, self.starts) != before:
+            self.announce(now)
+
     # Coming and going
 
     def join(self, member):
@@ -307,7 +371,7 @@ class Room:
     def free_name(self, name, member_id, host_name):
         """The name as typed, or with a number behind it if someone here already has it."""
         taken = {plain(p["name"]) for p in self.roster() if p["id"] != member_id}
-        taken |= {plain(host_name), "host", "moderator", "mod", "admin"}
+        taken |= {plain(host_name), "host", "cohost", "moderator", "mod", "admin"}
         tried, number = name, 1
         while plain(tried) in taken:
             number += 1
@@ -332,6 +396,8 @@ class Room:
                 stream.close()
 
     def end(self):
+        self.ring = None
+        self.set_alarm(0)
         for stream in self.streams:
             stream.send("ended", {"reason": "closed"})
             stream.close()
@@ -353,8 +419,7 @@ class Room:
                 "tint": self.tint(member["id"]), "condition": "ok"})
             if stream.condition != "ok":
                 seen["condition"] = stream.condition
-        order = {"host": 0, "mod": 1, "viewer": 2}
-        return sorted(people.values(), key=lambda p: (order[p["role"]], p["name"].lower(), p["id"]))
+        return sorted(people.values(), key=lambda p: (-RANK[p["role"]], p["name"].lower(), p["id"]))
 
     def link_changed(self, code):
         """People inside stay. Whoever was removed does not have the new link."""
@@ -383,10 +448,13 @@ class Room:
 
     # Voting on what to watch
 
-    def open_vote(self):
+    def open_vote(self, now):
         if self.votes is None:
             self.votes = {}
             self.tell("vote")
+            if self.starts:                 # something else is about to begin. First let people vote
+                self.starts = now + 1000 * VOTE_COUNTDOWN
+                self.announce(now)
 
     def close_vote(self):
         if self.votes is not None:
@@ -394,22 +462,29 @@ class Room:
             self.tell("vote")
 
     def vote(self, member_id, film_id):
+        self.votes.pop(member_id, None)
         if film_id:
-            self.votes[member_id] = film_id
-        else:
-            self.votes.pop(member_id, None)
+            self.votes[member_id] = film_id      # a vote that changes goes to the back
         self.soon("vote")
+
+    def standing(self):
+        """[(film id, votes), ...], best first. In a tie, whichever got there first is ahead."""
+        votes = list((self.votes or {}).values())
+        return sorted(collections.Counter(votes).items(),
+                      key=lambda one: (-one[1], [n for n, film in enumerate(votes) if film == one[0]][-1]))
 
     def film_gone(self, film_id):
         if self.votes:
             self.votes = {who: film for who, film in self.votes.items() if film != film_id}
             self.soon("vote")
 
+    def leader(self):
+        return next((film for film, _ in self.standing()), None)
+
     def ballot(self, member_id):
         if self.votes is None:
             return {"open": False}
-        return {"open": True, "counts": collections.Counter(self.votes.values()),
-                "mine": self.votes.get(member_id)}
+        return {"open": True, "counts": dict(self.standing()), "mine": self.votes.get(member_id)}
 
     # Telling everyone
 

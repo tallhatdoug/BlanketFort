@@ -1,4 +1,4 @@
-"""Passphrases, tokens, codes and signed links. Standard library only."""
+"""Codes, tokens and signed links. Standard library only."""
 
 import base64
 import collections
@@ -30,26 +30,28 @@ def grouped(code, size=4):
 
 
 def clean_code(text):
-    return "".join(c for c in str(text).upper() if c in ALPHABET)[:64]
+    """What was typed or pasted, down to its letters. From a whole link, the code at its end."""
+    return "".join(c for c in text.rpartition("#")[2].upper() if c in ALPHABET)[:64] if isinstance(text, str) else ""
 
 
-def hash_passphrase(passphrase, log_n=15):
+def hash_code(code, log_n=15):
+    """The host's code opens everything, so only this is kept of it."""
     salt = secrets.token_bytes(16)
-    key = _scrypt(passphrase, salt, log_n)
+    key = _scrypt(code, salt, log_n)
     return f"scrypt${log_n}${salt.hex()}${key.hex()}"
 
 
-def check_passphrase(passphrase, stored):
+def check_code(code, stored):
     try:
         _, log_n, salt, key = stored.split("$")
-        return hmac.compare_digest(_scrypt(passphrase, bytes.fromhex(salt), int(log_n)),
+        return hmac.compare_digest(_scrypt(code, bytes.fromhex(salt), int(log_n)),
                                    bytes.fromhex(key))
     except ValueError:
         return False
 
 
-def _scrypt(passphrase, salt, log_n):
-    return hashlib.scrypt(passphrase.encode(), salt=salt, n=1 << log_n, r=8, p=1,
+def _scrypt(code, salt, log_n):
+    return hashlib.scrypt(code.encode(), salt=salt, n=1 << log_n, r=8, p=1,
                           maxmem=128 << 20, dklen=32)
 
 

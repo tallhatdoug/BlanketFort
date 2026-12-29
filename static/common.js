@@ -46,6 +46,36 @@ export function fill(parent, ...children) {
   for (const child of children) if (child) parent.append(child);
 }
 
+// Brings a list on the page in line with `rows`: [{key, looks, build, update}]. Only a row that
+// looks different is built again, so nothing vanishes under a finger or while someone types.
+const kept = new WeakMap();
+export function keep(list, rows) {
+  const before = kept.get(list) || new Map();
+  const now = new Map();
+  rows.forEach((row, place) => {
+    let entry = before.get(row.key);
+    if (!entry || entry.looks !== row.looks) entry = { looks: row.looks, node: row.build() };
+    if (row.update) row.update(entry.node);
+    now.set(row.key, entry);
+    if (list.children[place] !== entry.node) list.insertBefore(entry.node, list.children[place] || null);
+  });
+  while (list.children.length > rows.length) list.lastChild.remove();
+  kept.set(list, now);
+}
+
+export const memory = {          // private browsing may refuse storage, which only costs some retyping
+  get(key) { try { return localStorage.getItem("blanketfort-" + key) || ""; } catch (refused) { return ""; } },
+  set(key, value) {
+    try {
+      if (value) localStorage.setItem("blanketfort-" + key, value); else localStorage.removeItem("blanketfort-" + key);
+    } catch (refused) { /* fine */ }
+  },
+};
+
+export const roleName = { host: "Host", cohost: "Co-host", mod: "Moderator", viewer: "Guest" };
+
+export function put(node, words) { if (node.textContent !== words) node.textContent = words; }
+
 export function runtime(seconds) {              // 2:01 on the board means two hours and a minute
   const minutes = Math.max(1, Math.round(seconds / 60));
   return Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0");

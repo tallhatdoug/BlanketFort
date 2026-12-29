@@ -23,18 +23,18 @@ Every program has its own system user and talks to the others through Unix socke
 | Web app (answers the internet) | Accounts, rooms, chat, film titles | Any network, film files, downloads, TLS and VPN keys. It cannot mark a film ready or choose which file an entry points to |
 | Converter (opens untrusted files) | The downloads, one work folder | Everything else. No network, no sockets, and a filesystem that holds only `/usr` |
 | Torrent client (talks to strangers) | The internet or VPN, the downloads | Private and cloud-metadata addresses, finished films, the database, the website |
-| Worker (moves things along) | Downloads, finished films, download records | Any network, sessions, codes, the passphrase |
+| Worker (moves things along) | Downloads, finished films, download records | Any network, sessions, codes |
 
 ## The life of a torrent
 
 1. **Link.** Rebuilt from its hash, name and trackers. Parameters that make a client fetch other addresses are dropped.
-2. **File list.** Videos are sorted into films, episodes and extras (`app/contents.py`). A lone film goes ahead. If there is a real choice, nothing is downloaded until the host has picked, and then only the picks and their subtitles are requested. Samples, adverts, lesser copies and everything that is not a video are never offered. Scraps of them can still arrive, because torrents are cut into pieces regardless of where files begin. They are deleted unopened. Nothing starts unless twice its size fits on the disk.
+2. **File list.** Videos are sorted into films, episodes and extras (`app/contents.py`). A lone film goes ahead. If there is a real choice, nothing is downloaded until the host has picked, and then only the picks and their subtitles are requested. Samples, adverts, lesser copies and everything that is not a video are never offered. Scraps of them can still arrive, because torrents are cut into pieces regardless of where files begin. They are deleted unopened. Nothing starts unless it fits on the disk, copies included.
 3. **Download.** Transmission checks every piece against the torrent's hashes. That proves you got what the torrent describes, not that it is safe.
 4. **Look inside.** ffprobe opens the file in the sandbox, with a short list of allowed containers and decoders. Playlists, which can make ffmpeg open other files, are not on it.
 5. **Rebuild.** ffmpeg writes a new MP4. Metadata, attachments, fonts and chapters stay behind.
 6. **Check.** The result must be H.264, as long as the original, and playable near both ends.
 7. **Subtitles.** Read cue by cue and written out again as plain words, with italics, bold and underline at most. Styles, drawings, tags and adverts go. Menu names come from a list of languages, never from the file (`app/subtitles.py`).
-8. **Delete the original.** Only the rebuilt film is ever served.
+8. **Delete the original,** as soon as its copy is ready. So a season needs little more than its own size, and a lone film twice its size. The page shows what is left after everything under way (`app/disk.py`). If the disk fills up all the same, conversions wait for space.
 
 ## Choices
 
@@ -66,13 +66,30 @@ What does matter is how ffmpeg is used:
 - **Two lanes.** One film is converted at a time, because that already keeps every core busy. A second lane takes films that need no converting, so they never wait.
 - **Cores.** Two were 1.8 times as fast as one.
 
+## Who may do what
+
+| | Guest | Moderator | Co-host | Host |
+|---|---|---|---|---|
+| Watch, chat, vote | ✓ | ✓ | ✓ | ✓ |
+| Play, pause, pick what is on, remove guests | | ✓ | ✓ | ✓ |
+| Add and remove titles, open rooms, make moderators | | | ✓ | ✓ |
+| Make co-hosts, let people into the library, everything else | | | | ✓ |
+
+- **One box for every code.** Its length says what it is for: 8 characters for a room, 12 for the library, 16 for a co-host, 20 for the host. Ten wrong ones, and that connection waits a quarter of an hour. Of the host's code only a slow hash is kept.
+- **A code never carries more than it must.** A room's gives a seat as a guest. Whoever runs things is chosen on the page, so a leaked link can never control the film. A co-host's link works once.
+- **Everyone looks after those below them,** and nobody can raise anyone to their own level. A moderator is one in that room. A co-host is one everywhere, but only sees the rooms they are in. Whoever is removed from a room is no co-host any more either.
+
+## Shows
+
+Which show, season and episode something is comes from its title: `S01E02`, a date, or a number that several titles share (`app/titles.py`). Nothing else is stored, so a new title is all it takes to move an episode, or to put two spellings of a show together.
+
 ## Rooms
 
-- **One link.** Its eight-character code gives a seat as a viewer and nothing more. Every other right belongs to a seat, and the host hands it out on the page. A leaked link can never control the film.
+- **What comes next** is settled by the server: the leader of the vote, or else the next or a random episode. It starts after a countdown that anyone in charge can stop, and only if somebody is there. In a tie, whoever got there first is ahead.
 - **Removing someone** takes their seat, their messages and their vote, and bars their network address from that link until the link changes. The address is only kept in memory. Others in the same home who have not joined yet are turned away too.
 - **Chat** is built as text, never as HTML. Links are not clickable, because in a room of strangers they are how people get tricked. The last 500 messages are kept until the room closes.
 - **Names** cannot be borrowed. A second Ana becomes *Ana 2*, look-alike letters included, and nobody can call themselves Host.
-- **Votes** live in memory, one per person. A vote is the only time viewers see the library's titles.
+- **Votes** live in memory, one per person, and are used up when their title goes on. A vote is the only time guests of a room see the library's titles.
 
 ## Staying in sync
 
@@ -105,7 +122,7 @@ WireGuard is created in the server's normal network, then moved into a separate 
 
 ## What was tested
 
-**Every change is tested on new Debian 13 and Ubuntu 26.04 servers.** GitHub runs `tests/server/run.sh`: set up, download two films from torrents, convert one, watch them in a room, restart, set up again to keep things, restart, upgrade, erase. A third server starts as Debian 12 with a half-finished install, and is upgraded to 13 first.
+**Every change is tested on new Debian 13 and Ubuntu 26.04 servers.** GitHub runs `tests/server/run.sh`: set up an earlier version, download two films and a show, convert one, watch in a room, put this version over it, let one episode follow another, restart, set up again to keep things, restart, erase. A third server starts as Debian 12 with a half-finished install, and is upgraded to 13 first.
 
 These were tried separately, mostly on Ubuntu:
 
@@ -113,17 +130,21 @@ These were tried separately, mostly on Ubuntu:
 |---|---|
 | Setup | Three presses of Enter. Over SSH, as root and as a sudo user. A domain with no record, a wrong one, or one too many. A VPN account mistyped, abandoned halfway and tried again. An upgrade with films and an open room |
 | Erase and restart | No files, users, services or rules left behind. On the raw disk of an ephemeral server, only encrypted data |
-| Torrents | Magnet links, files and web addresses. Films with extras, season packs, an 800-episode show, hostile file lists, a nearly full disk |
+| Torrents | Magnet links, files and web addresses. Films with extras, season packs, an 800-episode show, hostile file lists, a disk that is nearly full or fills up halfway |
+| Library | 1,200 episodes and films, on a computer and a phone |
 | Kinds of files | 46, from XviD, DVD and phone videos to 4K HDR10, HLG, AV1 and VP9. Interlaced, cut off, without a length |
 | Titles | 1,014 real release names from the tests of [guessit](https://github.com/guessit-io/guessit). 842 came out exactly as it expects, most of the others readable |
 | Subtitles | Inside the file and beside it, in four kinds of encoding, with adverts, drawings and scripts in them |
 | Hostile input | Renamed programs, noise, playlists, half files, path escapes, scripts as titles and chat messages |
 | Sandboxes | A probe inside each one tried networks, keys, files, sockets and SQL |
-| Permissions | 176 requests as a stranger, guest, viewer, moderator and removed person, for everything above their role |
+| Permissions | On every change, six people from stranger to host try 43 things each (`tests/server/permissions.py`). By hand, 300 odder requests |
+| Playing on | Votes and episodes that start with nobody in charge, everyone within 20 ms of each other |
 | Rooms | Six people on phone to desktop screens, usually within 0.15 s of each other, one on a slow link. Chrome, WebKitGTK (Safari's engine) and a Firefox-based browser together. 150 people in one room with a busy chat, for 10% of one core |
 | Failures | Website, database, web app and the whole server restarted in the middle of a film or an intermission |
 | TVs | Only a pretend one, inside a browser |
 | VPN | A stand-in for Mullvad and IVPN, with packet counters. The tunnel was cut and its service killed during downloads. Nothing left outside it |
 | Certificates | Let's Encrypt's own test server, for an IP address, a domain, a move between them, and a renewal |
 
-**Not tested yet:** real Mullvad or IVPN accounts, a certificate from the live Let's Encrypt service, and real iPhones, Android phones, Apple TVs, Chromecasts and TV browsers. The VPN requests follow the source code of [Mullvad's](https://github.com/mullvad/mullvadvpn-app) and [IVPN's](https://github.com/ivpn/desktop-app) own apps. If either has changed, a WireGuard file from the provider's website works without them.
+**One real evening:** a rented server with Debian 13, its own domain, IVPN and a few devices.
+
+**Not tested yet:** a real Mullvad account, Apple TVs, Chromecasts and TV browsers. The Mullvad requests follow the source code of [its own app](https://github.com/mullvad/mullvadvpn-app). If that has changed, a WireGuard file from their website works without them.

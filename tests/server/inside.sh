@@ -16,9 +16,9 @@ tests() {
     (cd ../.. && python3 -m unittest discover tests)
 }
 
-# Someone on the internet who shares two films. It is another network on the same machine.
+# Someone on the internet who shares two films and a show. It is another network on the same machine.
 world() {
-    local films=/srv/world/films a b
+    local films=/srv/world/films a b show=Harbour.Lights.S01.1080p.WEB.x264-GRP
     [ ! -e /run/netns/world ] || return 0
     ip netns add world
     ip link add world0 type veth peer name world1 netns world
@@ -26,13 +26,14 @@ world() {
     ip -n world addr add 203.0.113.2/24 dev world1; ip -n world link set world1 up; ip -n world link set lo up
     a=$films/The.Long.Day.1998.1080p.BluRay.x264-GRP b=$films/www.Site.com_-_Small.Sky.2021.1080p.WEB.x265.10bit-GRP
     if [ ! -d $films ]; then
-        mkdir -p "$a" "$b" /srv/world/added
+        mkdir -p "$a" "$b" "$films/$show" /srv/world/added
         local clip=(ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=640x360:rate=24:duration=20 -f lavfi -i sine=frequency=330:duration=20)
         "${clip[@]}" -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac "$a/film.mkv"
         "${clip[@]}" -c:v libx265 -preset ultrafast -x265-params log-level=none -pix_fmt yuv420p10le -c:a ac3 "$b/film.mkv"
         printf '1\n00:00:01,000 --> 00:00:04,000\nGood evening.\n' >"$a/film.eng.srt"
         echo "Visit our site" >"$a/READ ME.txt"
-        for film in "$a" "$b"; do python3 world.py make "$film" "/srv/world/added/$(basename "$film").torrent" http://203.0.113.2:6969/announce; done
+        for n in 1 2 3; do cp "$a/film.mkv" "$films/$show/Harbour.Lights.S01E0$n.1080p.WEB.x264-GRP.mkv"; done
+        for film in "$a" "$b" "$films/$show"; do python3 world.py make "$film" "/srv/world/added/$(basename "$film").torrent" http://203.0.113.2:6969/announce; done
         cp -r /srv/world/added /srv/world/torrents
     fi
     mkdir -p /srv/world/config
@@ -45,12 +46,46 @@ world() {
 evening() {
     say "Is everything running?"; fort status
     world
-    say "Two films from two torrents"
+    say "Two films and a show, from three torrents"
     for torrent in /srv/world/torrents/*; do timeout 600 fort add "$torrent" --wait | tr '\r' '\n' | tail -n 1; done
     fort list
     fort list | grep -q '  The Long Day (1998)' || fail "the first film is missing"
     fort list | grep -q '  Small Sky (2021)' || fail "the second film is missing"
+    fort list | grep -q 'Harbour Lights' || fail "the show is missing"
     watch_them
+}
+
+# After an upgrade: the library, and the room that somebody was in all along.
+kept() {
+    say "Is everything still there?"
+    fort status
+    fort list
+    [ "$(fort list | grep -c '  The Long Day (1998)\|  Small Sky (2021)\|Harbour Lights, 3 episodes')" = 3 ] || fail "something is gone from the library"
+    web -f -b /tmp/ana "$(cat /tmp/room)/film" | field film title || fail "Ana is no longer in her room"
+    watch_them
+}
+
+# Somebody puts on the first episode, and then nobody touches anything.
+plays_on() {
+    local site code room title
+    say "One episode after another"
+    site=$(fort link "long day") site=${site%%/s/*}
+    ask() { web -f -b /tmp/host -c /tmp/host -H "Origin: $site" -H 'Content-Type: application/json' -d "$2" "$site/api/$1"; }
+    code=$(fort room "harbour lights" | grep -o '#[A-Z0-9]*' | tr -d '#')
+    ask enter "{\"code\": \"$(fort hostcode)\"}" | grep -q host || fail "the host code does not work"
+    room=$(ask enter "{\"code\": \"$code\", \"name\": \"Kim\"}" | field room)
+    web -N -b /tmp/host --max-time 90 "$site/api/rooms/$room/events" >/tmp/events 2>/dev/null &      # it needs an audience
+    sleep 1
+    ask "rooms/$room/control" '{"do": "play"}' >/dev/null
+    ask "rooms/$room/control" '{"do": "seek", "to": 17}' >/dev/null
+    for _ in $(seq 45); do
+        title=$(web -f -b /tmp/host "$site/api/rooms/$room/film" | field film title)
+        [ "$title" = "Harbour Lights S01E01" ] || break
+        sleep 1
+    done
+    [ "$title" = "Harbour Lights S01E02" ] || fail "after the first episode came \"$title\""
+    grep -q '"starts": [0-9]' /tmp/events || fail "there was no countdown"
+    echo "$title came by itself."
 }
 
 watch_them() {
@@ -60,6 +95,7 @@ watch_them() {
     web -f -r 0-99 "$link" | grep -aq ftyp || fail "the stream link does not play"
     code=$(fort room "small sky" | grep -o '#[A-Z0-9]*' | tr -d '#')
     room=$(web -f -c /tmp/ana -H "Origin: $site" -H 'Content-Type: application/json' -d "{\"code\": \"$code\", \"name\": \"Ana\"}" "$site/api/enter" | field room)
+    echo "$site/api/rooms/$room" >/tmp/room
     film=$(web -f -b /tmp/ana "$site/api/rooms/$room/film" | field film src)
     web -f -o /tmp/film.mp4 "$site$film"
     ffprobe -v error -show_entries stream=codec_name,pix_fmt -of csv=p=0 /tmp/film.mp4
@@ -67,6 +103,13 @@ watch_them() {
     [ "$(web -o /dev/null -w '%{http_code}' "$site/api/library")" = 401 ] || fail "a stranger can see the library"
     web -o /dev/null -w 'plain http: %{http_code} to %{redirect_url}\n' "http${site#https}/api/library" | tee /dev/stderr | grep -q "301 to https" || fail "plain http is not sent on to https"
     echo "It plays."
+}
+
+permissions() {
+    local site
+    say "Who may do what"
+    site=$(fort link "long day") site=${site%%/s/*}
+    python3 permissions.py "$site" "$(fort hostcode)" || fail "somebody could do more or less than they may"
 }
 
 back() {

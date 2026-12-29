@@ -40,6 +40,27 @@ def clean(text, limit):
     return str(text).encode("utf-8", "replace").decode().replace("\0", "")[:limit]
 
 
+def original(source):
+    """Where a download is. The names in it come from strangers, so nothing may lead out of its folder."""
+    path = os.path.realpath(os.path.join(INCOMING, source))
+    return path if path.startswith(os.path.join(os.path.realpath(INCOMING), "")) else None
+
+
+def original_size(source):
+    try:
+        return os.path.getsize(original(source) or "")
+    except OSError:
+        return 0
+
+
+def delete_original(source):
+    """Its work is done, and the space is wanted for the next one."""
+    try:
+        os.unlink(original(source) or "")
+    except OSError:
+        pass                    # what cannot be deleted now goes together with its torrent
+
+
 def connect():
     return psycopg.connect(f"dbname={CONF['DATABASE']}", autocommit=True, row_factory=dict_row)
 
@@ -92,7 +113,7 @@ class Downloads:
             self.client.call("torrent_remove", ids=[torrent["hash"]], delete_local_data=True)
 
     def tick(self):
-        rows = self.db.execute("SELECT id::text, link, file, hash, state, remove, size_bytes, "
+        rows = self.db.execute("SELECT id::text, link, file, hash, state, remove, size_bytes, need_bytes, "
                                "picked IS NOT NULL AS answered, "
                                "extract(epoch FROM now() - started_at) AS age "
                                "FROM torrents ORDER BY added_at").fetchall()
@@ -196,17 +217,19 @@ class Downloads:
         anything is."""
         files = now["files"]
         wanted = {n for video in videos for n in (video["n"], *video["subs"])}
-        size, room = sum(files[n]["length"] for n in wanted), disk.room(self.db.execute(disk.PROMISED).fetchone()["n"])
         if not wanted:
             return "Choose at least one video."
-        if size > room:
-            return (f"Not enough disk space. This is {disk.size(size)} and there is room for {disk.size(room)}, "
-                    "because everything is on the disk twice while it is made playable.")
+        size = sum(files[n]["length"] for n in wanted)
+        need = max(size, disk.need([(v["size"], v.get("kept", v["size"])) for v in videos]))
+        left = disk.left(self.db.execute(disk.PROMISED).fetchone()["n"])
+        if need > left:
+            return (f"Not enough disk space. This needs {disk.size(need)} while it is made playable, "
+                    f"and {disk.size(left)} is left.")
         unwanted = sorted(set(range(len(files))) - wanted)
         if unwanted:
             self.client.call("torrent_set", ids=[torrent["hash"]], files_unwanted=unwanted)
         self.client.call("torrent_start", ids=[torrent["hash"]])
-        self.update(torrent, state="downloading", size_bytes=size, error=None,
+        self.update(torrent, state="downloading", size_bytes=size, need_bytes=need, error=None,
                     picked=Jsonb([video["n"] for video in videos]))
         return None
 
@@ -229,27 +252,34 @@ class Downloads:
         log("torrent", torrent["id"], "downloaded,", len(videos), "video(s)")
 
     def finish(self, converting):
-        """Once every video is dealt with, delete the original download."""
+        """Once every video is dealt with, delete what is left of the download."""
         for torrent in converting:
-            left = self.db.execute("SELECT count(*) AS n FROM media WHERE torrent_id = %s "
-                                   "AND state IN ('waiting', 'converting')", (torrent["id"],)).fetchone()
-            if left["n"] == 0:
+            waiting = self.db.execute("SELECT source, progress FROM media WHERE torrent_id = %s "
+                                      "AND state IN ('waiting', 'converting')", (torrent["id"],)).fetchall()
+            if not waiting:
                 self.discard(torrent)
                 self.db.execute("DELETE FROM torrents WHERE id = %s", (torrent["id"],))
                 log("torrent", torrent["id"], "finished, original deleted")
+                continue
+            here = [(row["source"], original_size(row["source"]), row["progress"]) for row in waiting]
+            need = torrent["size_bytes"] + disk.to_come([(size, disk.kept(name, size), done) for name, size, done in here])
+            if need != torrent["need_bytes"]:
+                self.update(torrent, need_bytes=need)
 
     def sweep(self, known):
-        """Transmission deletes what it downloaded but leaves the empty folder behind."""
+        """Deleting files leaves empty folders behind."""
         for name in set(os.listdir(INCOMING)) - known:
-            try:
-                os.rmdir(os.path.join(INCOMING, name))
-            except OSError:
-                pass
+            for folder, _, _ in os.walk(os.path.join(INCOMING, name), topdown=False):
+                try:
+                    os.rmdir(folder)
+                except OSError:
+                    pass
 
     def remove_media(self):
-        for row in self.db.execute("SELECT id::text FROM media WHERE remove "
+        for row in self.db.execute("SELECT id::text, source FROM media WHERE remove "
                                    "AND state <> 'converting'").fetchall():
             shutil.rmtree(os.path.join(LIBRARY, row["id"]), ignore_errors=True)
+            delete_original(row["source"])
             self.db.execute("DELETE FROM media WHERE id = %s", (row["id"],))
 
 
@@ -260,6 +290,8 @@ class Conversions:
     the first takes one film after another. The quick one only takes films whose picture can stay
     as it is. Those need seconds or minutes, and this way never wait behind a long conversion.
     """
+
+    wants = {}                       # media id -> bytes it turned out to need, after the disk filled up
 
     def __init__(self, quick=False):
         self.quick, self.db, self.current = quick, connect(), None
@@ -273,9 +305,11 @@ class Conversions:
                 row = self.next()
                 if row:
                     self.current = row["id"]
-                    self.convert(row)
+                    went = self.convert(row)
                     self.current = None
-                    continue
+                    if went:
+                        continue
+                    time.sleep(10)
             except psycopg.OperationalError:
                 log("reconnecting to the database")
                 time.sleep(5)
@@ -293,25 +327,33 @@ class Conversions:
 
     def next(self):
         return self.db.execute(
-            "UPDATE media SET state = 'converting', began_at = now() WHERE id = ("
+            "UPDATE media SET state = 'converting', began_at = now(), error = NULL WHERE id = ("
             "SELECT id FROM media WHERE state = 'waiting' AND NOT remove AND NOT (slow AND %s) "
             "ORDER BY added_at, position LIMIT 1 FOR UPDATE SKIP LOCKED) "
             "RETURNING id::text, source, source_subs", (self.quick,)).fetchone()
 
     def convert(self, media):
+        """Returns False if there is no room for it now."""
+        wants = self.wants.get(media["id"]) or disk.kept(media["source"], original_size(media["source"]))
         try:
-            result = self.in_sandbox(media)
+            result = self.in_sandbox(media) if disk.free() > wants + disk.SPARE // 2 else {"full": True}
         except (OSError, ValueError, KeyError, TypeError):
             traceback.print_exc()
             result = {"failed": "The converter stopped unexpectedly. Remove this and add it again."}
         if "later" in result:
             self.db.execute("UPDATE media SET state = 'waiting', slow = true WHERE id = %s", (media["id"],))
-            return
+            return True
+        if "full" in result:
+            shutil.rmtree(os.path.join(WORK, media["id"]), ignore_errors=True)
+            self.db.execute("UPDATE media SET state = 'waiting', progress = 0, error = %s WHERE id = %s",
+                            ("Downloaded, and waiting for disk space. Remove something to go on", media["id"]))
+            return False
         if "failed" not in result:
             try:
                 self.publish(media["id"], result)
+                delete_original(media["source"])
                 log("media", media["id"], "ready,", result["method"])
-                return
+                return True
             except (OSError, ValueError, KeyError, TypeError):
                 traceback.print_exc()
                 result = {"failed": "The converted file did not pass its final check."}
@@ -319,6 +361,7 @@ class Conversions:
         self.db.execute("UPDATE media SET state = 'failed', error = %s WHERE id = %s",
                         (clean(result["failed"], 500), media["id"]))
         log("media", media["id"], "failed")
+        return True
 
     def in_sandbox(self, media):
         pages = [subtitles.describe("", os.path.splitext(os.path.basename(path))[0])[0]
@@ -349,6 +392,10 @@ class Conversions:
                         (min(1.0, max(0.0, float(message["progress"]))), media["id"])).fetchone()
                     if row["remove"]:
                         return {"failed": "Removed."}
+                    if disk.free() < disk.SPARE // 4:      # the database is on this disk too
+                        here = os.path.getsize(os.path.join(WORK, media["id"], "video.mp4"))
+                        self.wants[media["id"]] = int(1.2 * here / max(0.01, float(message["progress"])))
+                        return {"full": True}
         return result
 
     def publish(self, media_id, result):

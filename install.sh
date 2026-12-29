@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs Blanketfort on this server. deploy.sh runs it, here or over SSH.
-# Running it again upgrades or repairs an existing install and keeps its films and settings.
+# Running it again upgrades or repairs an existing install and keeps its library and settings.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
@@ -127,6 +127,7 @@ if [ -f "$CONF" ] && [ -d "$STATE/library" ]; then
     WAS=$(old HOST); HOST=${HOST:-$WAS}; ACME=$(old ACME_DIRECTORY)
     [ -z "$MODE" ] || [ "$MODE" = "$(old MODE)" ] || die "this server is already set up as $(old MODE). Run \`sudo fort destroy\` first to change that"
     MODE=$(old MODE)
+    echo "Blanketfort is already here. This puts the new version in its place. The library, rooms and settings stay."
 fi
 
 # Questions
@@ -494,8 +495,9 @@ blanketfort status >>"$LOG" 2>&1 || { blanketfort status || true; die "something
 
 AS_ROOT=''; [ -z "${SUDO_USER:-}" ] || AS_ROOT='sudo '         # some servers only have root, and no sudo
 printf '\nBlanketfort is ready.\n\n  Open        https://%s\n' "$URL_HOST"
-if [ -z "$AGAIN" ]; then printf '  Passphrase  %s\n' "$(blanketfort passphrase)"
-elif [ "$HOST" != "$WAS" ]; then printf '\nEveryone signs in again at the new address. For a new passphrase: %sfort passphrase\n' "$AS_ROOT"; fi
+if [ -z "$AGAIN" ]; then printf '  Host code   %s\n' "$(blanketfort hostcode)"
+elif [ "$HOST" = "$WAS" ]; then printf '\nReload any page that is still open.\n'
+else printf '\nEveryone signs in again at the new address. For a new host code: %sfort hostcode\n' "$AS_ROOT"; fi
 if [ -z "$CERT" ]; then
     echo
     echo "Let's Encrypt did not issue a certificate, so browsers will warn before opening the site:"

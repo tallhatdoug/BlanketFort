@@ -8,6 +8,7 @@ Everything here works on plain text with short patterns, because the names come 
 
 import datetime
 import os
+import random
 import re
 
 VIDEO = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", ".ts", ".m2ts", ".mts",
@@ -48,6 +49,7 @@ _EPISODE = re.compile(
     r"(?i)(?<![a-z0-9])(?:s(?P<s1>\d{1,4})[ ._-]{0,3}e(?:p)?(?P<e1>\d{1,4})(?:[ ._-]{0,3}e(?:p)?(?P<e2>\d{1,4})|-(?P<e3>\d{1,3})(?!\d))?"
     r"|(?P<s2>\d{1,2})x(?P<e4>\d{2,3})(?:-(?:\d{1,2}x)?(?P<e5>\d{2,3}))?"
     r"|season[ ._-]{1,3}(?P<s3>\d{1,2})[ ._,-]{1,3}episode[ ._-]{1,3}(?P<e6>\d{1,3})"
+    r"|(?P<day>(?:19|20)\d\d[ ._-](?:0[1-9]|1[0-2])[ ._-](?:0[1-9]|[12]\d|3[01]))"
     r"|(?:(?:episode|ep)[ ._-]{0,3}|e)(?P<e7>\d{2,4}))(?:v\d)?(?![a-z0-9])")
 _SEASON = re.compile(r"(?i)(?<![a-z0-9])(?:s(?P<s1>\d{1,2})(?:[ ._-]{0,3}s?(?P<s2>\d{1,2}))?|(?:the[ ._-])?(?:complete[ ._-])?"
                      r"seasons?(?:[ ._]{1,2}|-)(?P<s3>\d{1,2})(?:[ ._-]{1,3}(?:to[ ._-])?(?P<s4>\d{1,2}))?)(?![a-z0-9])")
@@ -105,6 +107,8 @@ def _group_tag(match):
 
 
 def _marker(found):
+    if found["day"]:                    # a daily show
+        return re.sub(r"[ ._]", "-", found["day"])
     season = found["s1"] or found["s2"] or found["s3"]
     first = found["e1"] or found["e4"] or found["e6"] or found["e7"]
     last = found["e2"] or found["e3"] or found["e5"]
@@ -175,6 +179,102 @@ def name_of(torrent):
 
 def plain(title):
     return re.sub(r"\W+", " ", title).casefold().strip()
+
+
+def natural(name):
+    """Sorts 2 before 10."""
+    return [int(p) if p.isdecimal() else p for p in re.split(r"(\d+)", name.lower())]
+
+
+# How a title says that it is part of a show: S01E02, E12 or a date. A bare number is only believed
+# when several titles have the same words in front of one.
+_EPISODE_OF = re.compile(
+    r"(?i)(?P<show>\S.*?) (?:S(?P<season>\d{1,4}(?=E\d)|\d{2,4})(?:E(?P<first>\d{1,4})(?:-E(?P<last>\d{1,4}))?)?"
+    r"|E(?P<first2>\d{2,4})(?:-E(?P<last2>\d{2,4}))?|(?P<year>\d{4})-(?P<day>\d\d-\d\d))(?:[ ,:-]+(?P<name>.*))?")
+_NUMBER_OF = re.compile(r"(?i)(?P<show>\S.*?) (?:(?:episode|ep|part|chapter) )?(?P<first>\d{1,4})(?: - (?P<name>.+))?")
+SPECIALS, EXTRAS = "Specials", "Extras"
+
+
+def _key(show):
+    return plain(show) or show
+
+
+def shelve(films):
+    """The library as people look through it: each show in one place, its episodes in order.
+
+    Takes dicts with a `title`, newest first, and adds to each: `show` (empty for a film), `season`
+    ("Season 1", "Specials", ...), `number` ("2", or "2-3") and `name`. A show stands where the
+    newest of its episodes was. All of it comes from the titles, so a new title moves things.
+    """
+    shows, numbered, loose = {}, {}, []
+    for place, film in enumerate(films):
+        said = _EPISODE_OF.fullmatch(film["title"])
+        if said:
+            season = int(said["season"] or said["year"] or -1)
+            first, last = said["first"] or said["first2"], said["last"] or said["last2"]
+            number = said["day"] or "-".join(str(int(n)) for n in (first, last) if n)
+            group = said["year"] or {0: SPECIALS, -1: "Episodes"}.get(season, f"Season {season}")
+            shows.setdefault(_key(said["show"]), []).append(
+                ((season == 0, season, not number, natural(number)), place, said["show"], group, number, said["name"] or ""))
+        elif said := _NUMBER_OF.fullmatch(film["title"]):
+            numbered.setdefault(_key(said["show"]), []).append((place, said))
+        else:
+            loose.append(place)
+    for show, some in numbered.items():
+        if show in shows or len({int(said["first"]) for _, said in some}) >= 3:
+            shows.setdefault(show, []).extend(
+                ((False, -1, False, natural(said["first"])), place, said["show"], "Episodes", str(int(said["first"])), said["name"] or "")
+                for place, said in some)
+        else:
+            loose += [place for place, _ in some]
+
+    # "Harbour: Gag Reel" came along with Harbour, or with Harbour (2005).
+    known = {}
+    for show in shows:
+        known.setdefault(re.sub(r" (?:19|20)\d\d\Z", "", show), []).append(show)
+    for place in loose:
+        head, _, name = films[place]["title"].partition(": ")
+        owners = known.get(_key(head), []) if name and not re.search(r"\(\d{4}\)\Z", name) else []
+        if len(owners) == 1:
+            shows[owners[0]].append(((True, 1, True, natural(name)), place, head, EXTRAS, "", name))
+
+    entries = {}                        # where it stands -> the films there
+    for some in shows.values():
+        some.sort(key=lambda one: (one[0], natural(one[5]), one[1]))
+        name = some[0][2].rstrip(" ,:-")
+        entries[min(place for _, place, *_ in some)] = [
+            {**films[place], "show": name, "season": group, "number": number, "name": title}
+            for _, place, _, group, number, title in some]
+    grouped = {place for some in shows.values() for _, place, *_ in some}
+    for place, film in enumerate(films):
+        if place not in grouped:
+            entries[place] = [{**film, "show": "", "season": "", "number": "", "name": ""}]
+    return [film for place in sorted(entries) for film in entries[place]]
+
+
+def following(shelf, film, how="next", seen=()):
+    """The episode to go on with after this one: the next, or a random one, not yet `seen` if there
+    is any. None after the last episode, and after anything that is not an episode."""
+    now = next((one for one in shelf if one["id"] == film), None)
+    if not now or not now["show"]:
+        return None
+
+    def kind(one):
+        return one["season"] if one["season"] in (SPECIALS, EXTRAS) else ""
+
+    run = [one for one in shelf if one["show"] == now["show"] and kind(one) == kind(now)]
+    if how == "next":
+        run = run[run.index(now) + 1:]
+    others = [one for one in run if (one["season"], one["number"]) != (now["season"], now["number"])]
+    if how == "next":
+        return others[0] if others else None
+    return random.choice([one for one in others if one["id"] not in seen] or others or [None])
+
+
+def renamed(title, show):
+    """The title of an episode, or of an extra, when its show gets another name."""
+    said = _EPISODE_OF.fullmatch(title) or _NUMBER_OF.fullmatch(title)
+    return (show + (title[said.end("show"):] if said else ": " + title.partition(": ")[2]))[:200]
 
 
 def titles_for(torrent, files):

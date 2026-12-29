@@ -1,37 +1,78 @@
 // Watching alone. The browser's own controls work best across phones, TVs and remotes.
 
-import { addTracks, api } from "/static/common.js";
+import { addTracks, api, memory } from "/static/common.js";
 
-const video = document.getElementById("video");
-const title = document.getElementById("title");
-const id = location.hash.slice(1);
-const place = "blanketfort-place-" + id;
+const COUNTDOWN = 10;            // seconds until the next episode
+const $ = (id) => document.getElementById(id);
+const video = $("video");
+const [first, asked] = location.hash.slice(1).split("+");        // which title, and maybe "random"
+const seen = [];                 // what was on here, so that random episodes do not repeat
+let film = null;
+let counting = 0;
 
-function remember(value) {
-  try {
-    if (value === undefined) return Number(localStorage.getItem(place)) || 0;
-    if (value) localStorage.setItem(place, value); else localStorage.removeItem(place);
-  } catch (blocked) { /* private browsing: start from the beginning next time */ }
-  return 0;
-}
-
-async function start() {
-  const film = await api("GET", "/api/media/" + encodeURIComponent(id));
-  title.textContent = film.title;
-  document.title = film.title;
+async function start(id) {
+  stop();
+  film = await api("GET", "/api/media/" + encodeURIComponent(id));
+  $("title").textContent = document.title = film.title;
+  seen.push(film.id);
   addTracks(video, film.id, film.subs);
-  video.addEventListener("loadedmetadata", () => {
-    const left = remember();
-    if (left > 30 && left < film.duration - 60) video.currentTime = left;
-  }, { once: true });
-  setInterval(() => { if (!video.paused) remember(Math.floor(video.currentTime)); }, 5000);
-  video.addEventListener("ended", () => remember(0));
-  video.addEventListener("error", () => { title.textContent = "The video stopped loading. Reload the page to go on."; });
   video.src = film.src;
+  after().then((then) => { $("after").hidden = !then.in_show; }, () => {});
 }
 
-start().catch((problem) => {
-  if (problem.status === 401) location.href = "/";
-  title.textContent = problem.message;
+const after = () => api("POST", "/api/media/" + film.id + "/after", { how: $("how").value, seen: seen.slice(-500) });
+
+$("how").value = asked || memory.get("after") || "next";
+$("how").onchange = () => { memory.set("after", $("how").value); stop(); };
+
+// Where someone stopped, per title
+const place = () => "place-" + film.id;
+video.addEventListener("loadedmetadata", () => {
+  const left = Number(memory.get(place()));
+  if (left > 30 && left < film.duration - 60) video.currentTime = left;
 });
+setInterval(() => { if (film && !video.paused) memory.set(place(), String(Math.floor(video.currentTime))); }, 5000);
+video.addEventListener("error", () => {
+  if (film) $("title").textContent = "The video stopped loading. Reload the page to go on.";
+});
+
+// Up next
+
+video.addEventListener("ended", () => {
+  memory.set(place(), "");
+  if (!$("after").hidden && $("how").value !== "off") after().then((then) => { if (then.film) count(then.film); }).catch(trouble);
+});
+
+function count(next) {
+  let left = COUNTDOWN;
+  const go = () => {
+    history.replaceState(null, "", "/watch#" + next.id);
+    start(next.id).then(() => video.play().catch(() => {}), trouble);
+  };
+  const tick = () => {
+    $("count").textContent = String(left);
+    $("upnext").style.setProperty("--left", 100 * left / COUNTDOWN + "%");
+    if (left-- <= 0) go();
+  };
+  stop();
+  $("what").textContent = next.title;
+  $("upnext").hidden = false;
+  $("now").onclick = go;
+  counting = setInterval(tick, 1000);
+  tick();
+}
+
+function stop() {
+  clearInterval(counting);
+  $("upnext").hidden = true;
+}
+$("stay").onclick = stop;
+video.addEventListener("playing", stop);        // someone went back into it
+
+function trouble(problem) {
+  if (problem.status === 401) location.href = "/";
+  $("title").textContent = problem.message;
+}
+
+start(first).catch(trouble);
 window.addEventListener("hashchange", () => location.reload());

@@ -1,4 +1,5 @@
-"""The worker's last look at what came out of the sandbox. Needs Debian's python3-psycopg."""
+"""The worker's last look at what came out of the sandbox, and what it does with the disk. Needs
+Debian's python3-psycopg."""
 
 import os
 import shutil
@@ -21,7 +22,7 @@ class Nothing:
     """Stands in for the database."""
 
     def execute(self, sql, values=()):
-        self.values = values
+        self.sql, self.values = sql, values
 
 
 @unittest.skipUnless(worker, "psycopg is not installed")
@@ -72,6 +73,43 @@ class Publishing(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.maker.publish("film", self.result)
         self.assertEqual(os.listdir(worker.LIBRARY), [])
+
+
+@unittest.skipUnless(worker, "psycopg is not installed")
+class Space(unittest.TestCase):
+    def setUp(self):
+        self.top = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.top)
+        for name in ("INCOMING", "WORK"):
+            self.addCleanup(setattr, worker, name, getattr(worker, name))
+            setattr(worker, name, os.path.join(self.top, name.lower()))
+        self.film, self.other = (os.path.join(self.top, *path) for path in (("incoming", "t", "Fog", "a.mkv"), ("secret",)))
+        for path in (self.film, self.other):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("x" * 10)
+        os.symlink(self.other, os.path.join(self.top, "incoming", "t", "link.mkv"))
+
+    def test_only_downloads_are_ever_deleted(self):
+        for source in ("../secret", "t/../../secret", "t/link.mkv", self.other, "", ".", "t/gone.mkv"):
+            worker.delete_original(source)
+            self.assertTrue(os.path.exists(self.other) and os.path.exists(self.film), source)
+        self.assertEqual([worker.original_size(source) for source in ("t/Fog/a.mkv", "../secret", "t/gone.mkv")], [10, 0, 0])
+        worker.delete_original("t/Fog/a.mkv")
+        self.assertFalse(os.path.exists(self.film))
+
+    def test_a_film_waits_when_there_is_no_room(self):
+        maker = worker.Conversions.__new__(worker.Conversions)
+        maker.db, maker.in_sandbox = Nothing(), lambda media: {"failed": "It should not have begun."}
+        self.addCleanup(setattr, worker.disk, "free", worker.disk.free)
+        worker.disk.free = lambda: worker.disk.SPARE // 2
+        self.assertFalse(maker.convert({"id": "film", "source": "t/Fog/a.mkv"}))
+        self.assertIn("state = 'waiting'", maker.db.sql)
+        self.assertIn("waiting for disk space", maker.db.values[0])
+        self.assertTrue(os.path.exists(self.film))
+        worker.disk.free = lambda: 1 << 40
+        self.assertTrue(maker.convert({"id": "film", "source": "t/Fog/a.mkv"}))
+        self.assertIn("state = 'failed'", maker.db.sql)
 
 
 if __name__ == "__main__":

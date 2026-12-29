@@ -1,6 +1,6 @@
 # Blanketfort
 
-A cinema on a server you can throw away. Paste a torrent link, send your friends one link, and watch together in sync, with a chat beside the film. Your own computer never touches the files.
+A cinema on a server you can throw away. Paste a torrent link, send your friends one link, and watch together in sync, with a chat beside the picture. Your own computer never touches the files.
 
 ![A film on the left, the chat on the right, and a countdown to the intermission](docs/room.jpg)
 
@@ -23,15 +23,16 @@ It asks three things. Not sure? Press Enter.
 | Erase everything on restart? | Yes, gone for good | `n` to keep films and settings |
 | VPN for downloads | None | `ivpn` or `mullvad`. Your account number is used once and not kept |
 
-**3. Open the address it prints.** Choose *I'm the host* and type the passphrase.
+**3. Open the address it prints** and paste the host code.
 
 ## Use
 
-- **Add a film.** Paste a magnet link. If it holds several videos, tick the ones you want.
-- **Watch together.** Click the film, *Watch together*, *Copy invite link*, and send it. Friends type a name and they are in, on phones too. Nobody installs anything.
+- **Add something.** Paste a magnet link. If it holds several videos, tick the ones you want. A show is one line, with its seasons and episodes folded inside.
+- **Watch together.** Click a title, *Watch together*, *Copy invite link*, and send it. Friends type a name and they are in, on phones too. Nobody installs anything.
 - **On a TV.** *TV* appears next to *Full screen* when Safari finds an Apple TV or Chrome finds a Chromecast. Or open the site in the TV's own browser and type the code shown under *People*.
-- **Share the remote.** Under *People*, *Make moderator* lets someone run the film and remove people.
-- **Vote.** *Let everyone vote* on what to watch.
+- **Share the work.** Under *People*, make someone a moderator, who runs the room, or a co-host, who can also add and remove titles and open rooms.
+- **Vote.** *Let everyone vote*. Whatever has votes moves to the top, and the leader starts by itself when the current one ends.
+- **Binge.** After an episode comes the next one, a random one or nothing. You choose under *Library*.
 - **Take a break.** *Intermission* pauses for everyone, now, halfway or every hour, and goes on by itself.
 - **Done?** Run `sudo fort destroy`, then delete the server so it stops costing money.
 
@@ -39,27 +40,29 @@ It asks three things. Not sure? Press Enter.
 
 ## Cheatsheet
 
-Type these on the server. Signed in as root? Leave out `sudo`. Part of a title is enough to name a film.
+Type these on the server. Signed in as root? Leave out `sudo`. Part of a title is enough, and so is the name of a show.
 
 ```
-FILMS
-sudo fort add 'magnet:?…'             add one (--wait shows the progress)
+LIBRARY
+sudo fort add 'magnet:?…'             add something (--wait shows the progress)
 sudo fort list                        what is ready and what is on its way
-sudo fort choose bunny                pick from a torrent with several videos
-sudo fort rename bunny 'Big Bunny'    change the title
-sudo fort remove bunny                delete it, or stop the download
-sudo fort link bunny                  link for VLC or mpv, good for 12 hours
+sudo fort list lantern                the episodes of a show
+sudo fort choose lantern              pick from a torrent with several videos
+sudo fort rename bunny 'Big Bunny'    change a title, or the name of a show
+sudo fort remove bunny                delete a title or a show, or stop a download
+sudo fort link bunny                  raw stream link for VLC or mpv, good for 12 hours
 
 FRIENDS
 sudo fort room bunny                  open a room and print its link
 sudo fort rooms                       open rooms and their links
 sudo fort close bunny                 close a room
 sudo fort invite                      link to browse the whole library
+sudo fort invite --cohost             link that makes one person a co-host
 sudo fort public on                   no code needed at all (off: needed again)
 
 SERVER
 sudo fort status                      is everything running?
-sudo fort passphrase                  new passphrase for you
+sudo fort hostcode                    new host code for you
 sudo fort domain cinema.example.org   use your own domain name
 sudo fort vpn setup ivpn              or mullvad, or a WireGuard file
 sudo fort vpn status                  is it up, and which address do others see?
@@ -78,15 +81,17 @@ In a room: `Space` pauses, arrows skip, `F` full screen, `M` mute, `C` hides the
 | A certificate warning | Open ports 80 and 443 at your provider. With a domain, check that it leads here. Then `sudo systemctl start blanketfort-tls` |
 | *Looking for people who share this*, forever | Nobody is sharing that torrent now. Take another one |
 | *Making it playable* takes hours | Look for a version that says x264 or H.264, or rent more cores |
+| *Waiting for disk space* | Remove something. It goes on by itself |
 | Everything is gone after a restart | That is the default. Set it up again and answer `n` to the second question |
 | Someone you removed is back | *People*, *Change the link* |
+| A new version is out | Repeat step 2, or run `git pull && ./deploy.sh`. The library, rooms and settings stay, as long as you do not restart an ephemeral server |
 | Something else | `sudo fort status`, then `sudo fort logs` |
 
 ---
 
 ## For the nerds
 
-[DESIGN.md](DESIGN.md) has all of it: how it is built, what it does not protect against, and what was tested. Not tested yet: real VPN accounts and real TVs. The short version:
+[DESIGN.md](DESIGN.md) has all of it: how it is built, what it does not protect against, and what was tested. Not tested yet: a real Mullvad account and real TVs. The short version:
 
 - **Parts.** nginx, Postgres, Transmission and ffmpeg from the system's own archive, each in its own sandbox. Security updates install themselves. HTTPS only, with or without a domain.
 - **Ephemeral or persistent.** By default everything sits on an encrypted disk whose key exists only in memory, so a restart or `destroy` makes it unreadable. Persistent mode uses ordinary files.
@@ -102,8 +107,6 @@ git clone https://github.com/tallhatdoug/BlanketFort && cd BlanketFort
 ./deploy.sh root@203.0.113.7
 ./deploy.sh root@203.0.113.7 --destroy
 ```
-
-**Upgrade.** Repeat step 2. Films, rooms and settings stay.
 
 **Settings** are in `/etc/blanketfort/blanketfort.conf`. Afterwards: `sudo systemctl restart blanketfort-worker`
 

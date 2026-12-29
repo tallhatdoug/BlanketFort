@@ -5,7 +5,7 @@
     "rpc_authentication_required": false,
     "download_dir": "/srv/blanketfort/incoming",
     "incomplete_dir_enabled": false,
-    "umask": "0027",
+    "umask": "0007",
     "peer_port": 51413,
     "peer_port_random_on_start": false,
     "port_forwarding_enabled": false,

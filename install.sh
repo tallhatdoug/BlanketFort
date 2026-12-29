@@ -182,7 +182,19 @@ if [ -z "$AGAIN" ]; then
             answer=$(ask "Erase everything for good when this server restarts? [Y/n]: " y)
             case $answer in [Nn]*) MODE=persistent ;; *) MODE=ephemeral ;; esac
         fi
-        [ -n "$VPN" ] || VPN=$(ask "VPN for downloads: none, mullvad, ivpn or a WireGuard file [none]: " none)
+        while [ -z "$VPN" ]; do
+            typed=$(ask "VPN for downloads? Type ivpn, mullvad or the path of a WireGuard file, or press Enter for none: " none)
+            case ${typed,,} in
+                none | no | n) VPN=none ;;
+                ivpn | mullvad) VPN=${typed,,} ;;
+                *)  # The account number itself is just as clear an answer.
+                    number=${typed//[[:space:]]/}
+                    if [[ $number =~ ^([iI]-[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){2}|ivpn[A-Za-z0-9]{8})$ ]]; then VPN=ivpn BLANKETFORT_VPN_ACCOUNT=$number
+                    elif [[ $number =~ ^[0-9]{16}$ ]]; then VPN=mullvad BLANKETFORT_VPN_ACCOUNT=$number
+                    elif [ -f "$typed" ]; then VPN=$typed
+                    else echo "That is not ivpn, mullvad or a file on this server."; fi ;;
+            esac
+        done
         [ -n "${BLANKETFORT_VPN_ACCOUNT:-}" ] || vpn_account
     fi
     MODE=${MODE:-ephemeral}

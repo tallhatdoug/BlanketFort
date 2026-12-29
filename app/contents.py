@@ -22,7 +22,6 @@ _EXTRA = re.compile(
 _MINOR = re.compile(r"(?i)\b(?:trailers?|teasers?|promos?|creditless|nc(?:op|ed)\w*)\b")     # not worth a question
 # Endings that tell apart copies of the same video: film_512kb.mp4, film-720p.mp4, film.ogv
 _COPY = re.compile(r"(?i)(?:[ ._-]+(?:512kb|\d{3,4}p|[48]k|ia|hd|sd|small|large|mobile|original|h\.?26[45]|x26[45]|hevc|mpeg4))+$")
-_SEASON_FOLDER = re.compile(r"(?i)\b(?:season|series|s)[ ._-]*(\d{1,2})\b")
 
 
 class NothingToWatch(ValueError):
@@ -80,15 +79,15 @@ def offer(torrent, files):
     subs = _subtitles(files, films, extras, [n for n in size if ending(n) in SUBTITLES and size[n] < 8 << 20][:2000])
     listed = []
     for n, title in zip(films, titles.titles_for(torrent, [files[n]["name"] for n in films])):
-        episode = re.search(r"\bS(\d\d+)E\d.*", title)
-        season = episode or _SEASON_FOLDER.search("/".join(path[n].split("/")[1:-1]))
-        group = "" if not season else "Specials" if int(season[1]) == 0 else f"Season {int(season[1])}"
-        listed.append({"n": n, "title": title, "label": episode[0] if episode else title, "group": group,
+        episode = re.search(r" S(\d\d+)(?:E\d.*| (.+))?\Z", title)
+        season = int(episode[1]) if episode else titles.around(files[n]["name"].partition("/")[2])[1]
+        listed.append({"n": n, "title": title, "label": episode[2] or episode[0][1:] if episode else title,
+                       "group": "" if season is None else f"Season {season}" if season else "Specials",
                        "size": size[n], "extra": False, "subs": subs[n]})
     years = {v["n"]: re.search(r"\((\d{4})\)", v["title"]) for v in listed}
     listed.sort(key=lambda v: (v["group"] == "Specials", titles.natural(v["group"]),
                                int(years[v["n"]][1]) if all(years.values()) else 0))
-    about = titles.name_of(listed[0]["title"] if len(films) == 1 else torrent)
+    about = titles.name_of(re.sub(r" S\d\d+E\d.*", "", listed[0]["title"]) if len(films) == 1 else torrent)
     labels = {n: titles.title_from(files[n]["name"]) for n in extras}
     for n, label in sorted(labels.items(), key=lambda item: titles.natural(item[1])):
         title = label if titles.plain(about) in titles.plain(label) else f"{about}: {label}"

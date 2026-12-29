@@ -337,7 +337,11 @@ install -d -o blanketfort-tls -g blanketfort-tls -m 700 "$STATE/tls"
 
 # Program files, readable by all and writable only by root
 
-[ -z "$AGAIN" ] || systemctl stop blanketfort-web.service blanketfort-worker.service 2>>"$LOG" || true
+BEFORE=$(mktemp)
+if [ -n "$AGAIN" ]; then
+    systemctl stop blanketfort-web.service blanketfort-worker.service 2>>"$LOG" || true
+    cat /opt/blanketfort/app/titles.py >"$BEFORE" 2>/dev/null || true
+fi
 if [ "$HERE" != /opt/blanketfort ]; then
     rm -rf /opt/blanketfort
     install -d -m 755 /opt/blanketfort
@@ -401,6 +405,11 @@ for role in blanketfort-web blanketfort-worker; do
     has "SELECT 1 FROM pg_roles WHERE rolname = '$role'" || sql -c "CREATE ROLE \"$role\" LOGIN"
 done
 sql -d blanketfort <"$HERE/app/schema.sql"
+if [ -s "$BEFORE" ]; then              # better names for what is there, except where somebody chose one
+    chmod 644 "$BEFORE"
+    runuser -u blanketfort-web -- /opt/blanketfort/blanketfort _names "$BEFORE" >>"$LOG" 2>&1 || true
+fi
+rm -f "$BEFORE"
 
 # Services
 

@@ -72,6 +72,11 @@ class Contents(unittest.TestCase):
         self.assertEqual([v["group"] for v in self.videos], ["Season 1", "Season 1", "Specials", "Extras"])
         self.assertEqual(self.videos[3]["title"], "Show: Bloopers")
 
+    def test_the_first_episode_as_101(self):
+        self.offer(*[(f"Fog/Season {s}/{s}{e:02d} - Rain.avi", 9) for s in (1, 10) for e in (1, 2)], ("Fog/Season 1/1993 - Rain.avi", 9))
+        self.assertEqual([v["title"] for v in self.videos],
+                         ["Fog S01E01 Rain", "Fog S01E02 Rain", "Fog S01 1993 - Rain", "Fog S10E01 Rain", "Fog S10E02 Rain"])
+
     def test_seasons_named_only_by_their_folder(self):
         self.offer(*[(f"Ferry (Complete Series)/Season {s}/{e:02d} - Fog.mkv", 9) for s in (10, 2) for e in (1, 2)])
         self.assertEqual([v["title"] for v in self.videos], [f"Ferry S{s:02d}E{e:02d} Fog" for s in (2, 10) for e in (1, 2)])
@@ -134,6 +139,15 @@ class Titles(unittest.TestCase):
                 "Show.Name.S01E02.The.Thing.720p.WEB-DL.mkv": "Show Name S01E02 The Thing",
                 "Show.Name.S01E02.PROPER.1080p.WEB.h264-GRP[eztv.re].mkv": "Show Name S01E02",
                 "Show Name - 1x02 - The Thing.avi": "Show Name S01E02 The Thing",
+                "Show Name [1.02] The Thing.avi": "Show Name S01E02 The Thing",
+                "Show Name - Season 2 - 05 - The Thing.avi": "Show Name S02E05 The Thing",
+                "[Group] Show Name S2 - 05 [1080p][AB12CD34].mkv": "Show Name S02E05",
+                "show.name.2019.208.hdtv-grp.mkv": "Show Name (2019) S02E08",
+                "TVX.Show.Name.2of6.The.Thing.1080p.mkv": "TVX Show Name E02 The Thing",
+                "TVX.Show.Name.Series.3.2of6.The.Thing.1080p.mkv": "TVX Show Name S03E02 The Thing",
+                "Show Name - Staffel 2 - Folge 05.avi": "Show Name S02E05",
+                "Show Name Season 1-5": "Show Name S01-S05",
+                "Film.2010.720.x264.mkv": "Film (2010)", "Film (2010) [2.35].mkv": "Film (2010)",
                 "Show.Name.2019.S01E02E03.1080p": "Show Name (2019) S01E02-E03",
                 "Late.Show.2015.07.22.Some.Guest.720p.HDTV.x264-GRP.mkv": "Late Show 2015-07-22 Some Guest",
                 "Show.Name.S02.COMPLETE.720p.WEBRip.x264-GRP[TGx]": "Show Name S02",
@@ -145,19 +159,42 @@ class Titles(unittest.TestCase):
     def test_folder_and_file_names_help_each_other(self):
         self.assertEqual(titles.titles_for("The.Long.Day.1998.1080p-GRP", ["x/grp-tld.mkv"]), ["The Long Day (1998)"])
         self.assertEqual(titles.titles_for("video", ["The.Long.Day.1998.mkv"]), ["The Long Day (1998)"])
-        self.assertEqual(titles.titles_for("Show.Name.S01.720p", ["x/S01E01.mkv", "x/02 - Second.mkv", "x/Show.Name.S01E03.mkv"]),
+        self.assertEqual(titles.titles_for("Show.Name.720p", ["x/S01E01.mkv", "x/02 - Second.mkv", "x/Show.Name.S01E03.mkv"]),
                          ["Show Name S01E01", "Show Name 02 - Second", "Show Name S01E03"])
+        self.assertEqual(titles.titles_for("Show Name Season 2", ["Show Name Season 2/05 - Second.mkv"]), ["Show Name S02E05 Second"])
+        self.assertEqual(titles.titles_for("Series.7.The.Boat.2001.DVDRip", ["Series.7.The.Boat.2001.DVDRip/grp-s7.avi"]), ["Series 7 The Boat (2001)"])
+        self.assertEqual(titles.titles_for("Show Name (2005)", ["Show Name (2005)/show.name.s01e02.the.thing.mkv"]), ["Show Name S01E02 the Thing"])
         self.assertEqual(titles.titles_for("The Long Day 1998", ["The.Long.Day.1998.CD1.avi", "The.Long.Day.1998.CD2.avi"]),
                          ["The Long Day (1998), part 1", "The Long Day (1998), part 2"])
         self.assertEqual(titles.titles_for("x", ["Film.Extended.Cut.1999.1080p.mkv", "Film.Theatrical.Cut.1999.1080p.mkv"]),
                          ["Film (1999), Extended", "Film (1999), Theatrical"])
+
+    def test_what_an_episode_does_not_say_is_on_its_folders(self):
+        for path, title in {
+                "Fog Season 1/01 - Rain.avi": "Fog S01E01 Rain", "Fog.S01.DVDRip-GRP/fog.101.avi": "Fog S01E01",
+                "Fog - Season 1/Episode 1 - Rain.avi": "Fog S01E01 Rain", "Fog/Season One/01 Rain.avi": "Fog S01E01 Rain",
+                "Fog/Season 1/Fog - 01 - Rain.avi": "Fog S01E01 Rain", "Fog/Season 2/Fog Ep 03-04 Rain.avi": "Fog S02E03-E04 Rain",
+                "Fog/Season 10/1001 - Rain.avi": "Fog S10E01 Rain", "Fog/Season 1/Rain.avi": "Fog S01 Rain",
+                "Fog/Season 1/Fog - Rain.avi": "Fog S01 Rain", "Fog/Specials/Christmas.avi": "Fog S00 Christmas",
+                "Old Shows/Fog (1993)/Season 1/01.avi": "Fog S01E01", "Fog/Staffel 2/Folge 3.avi": "Fog S02E03",
+                "Fog/Fog.S01E01.Rain.DVDRip-GRP/grp-fg101.avi": "Fog S01E01 Rain", "Fog/Fog.S01E01-E09/fog.s01e02.avi": "Fog S01E02",
+                "Fog S01-S03/01 Rain.avi": "Fog 01 Rain", "Fog/Season 1/1923 S01E01.avi": "1923 S01E01",
+                "Fog/Season 1/Fog the Movie (1995).avi": "Fog the Movie (1995)", "Fog/2015-07-22 Rain.avi": "Fog 2015-07-22 Rain"}.items():
+            with self.subTest(path):
+                self.assertEqual(titles.titles_for(path.split("/")[0], [path, path.split("/")[0] + "/other.avi"])[0], title)
+
+    def test_one_pack_is_one_show(self):
+        self.assertEqual(titles.titles_for("Fog", ["Fog/Fog.S01E01.avi", "Fog/Fog.S01E02.avi", "Fog/The.Fog.2005.S02E01.avi"]),
+                         ["Fog S01E01", "Fog S01E02", "Fog S02E01"])
+        self.assertEqual(titles.titles_for("Fog", ["Fog/Fog.UK.S01E01.avi", "Fog/Fog.US.S01E01.avi"]), ["Fog UK S01E01", "Fog US S01E01"])
 
     def test_no_name_takes_long(self):
         import time
         started = time.monotonic()
         for piece in ("a.", "(", "[", "www.", "s1e1", "1x", " - ", "[a]", "2001 ", "web ", "a-", "{ }", "S.", "e ", "\u0301"):
             titles.title_from(piece * 400)
-        self.assertLess(time.monotonic() - started, 2)
+            titles.titles_for("x", [f"{piece * 60}/{piece * 60}/{piece * 60}.avi", "y.avi"])
+        self.assertLess(time.monotonic() - started, 3)
 
 
 class Shows(unittest.TestCase):
@@ -182,14 +219,36 @@ class Shows(unittest.TestCase):
     def test_numbers_without_a_season(self):
         self.assertEqual(self.shelve("River 11", "River 02", "River 01 - Spring"),
                          [("River", "Episodes", "1", "Spring"), ("River", "Episodes", "2", ""), ("River", "Episodes", "11", "")])
-        self.assertEqual({one[0] for one in self.shelve("Toy Boat 3", "Toy Boat 2", "Blade 2049", "E12", "S01E01", "Moth (2011)")}, {""})
+        self.assertEqual(self.shelve("River 03 Fall", "River 02 Summer", "River 01")[1:], [("River", "Episodes", "2", "Summer"), ("River", "Episodes", "3", "Fall")])
+        self.assertEqual({one[0] for one in self.shelve(
+            "Toy Boat 3", "Toy Boat 2", "Blade 2049", "E12", "S01E01", "Moth (2011)", "The 39 Steps", "The 12 Chairs", "The 10 Commandments",
+            "Apollo 11 (2019)", "Apollo 13 (1995)", "Apollo 18 (2011)")}, {""})
         self.assertEqual(self.shelve("Late Show 2015-07-23", "Late Show 2015-07-22 Guest"),
                          [("Late Show", "2015", "07-22", "Guest"), ("Late Show", "2015", "07-23", "")])
+
+    def test_the_first_episode_as_101(self):
+        self.assertEqual(self.shelve("Fog 201 Sun", "Fog 102 Rain", "Fog 101"),
+                         [("Fog", "Season 1", "1", ""), ("Fog", "Season 1", "2", "Rain"), ("Fog", "Season 2", "1", "Sun")])
+        self.assertEqual(self.follow("Fog 102 Rain"), "Fog 201 Sun")
+        self.assertEqual(self.shelve("Fog S01E102 Rain", "Fog S01E101"), [("Fog", "Season 1", "1", ""), ("Fog", "Season 1", "2", "Rain")])
+        for names in (("Fog 102", "Fog 101", "Fog 100"), ("Fog 141", "Fog 102", "Fog 101"), ("Fog 2001", "Fog 2002", "Fog 2003"), ("Fog 107", "Fog 108", "Fog 109")):
+            self.assertEqual({one[1] for one in self.shelve(*names)}, {"Episodes"}, names)      # simply that many
+        self.assertEqual(self.shelve("Fog S01E101", "Fog S01E99")[1][2], "101")
 
     def test_a_film_with_the_name_of_a_show_is_not_an_extra(self):
         self.assertEqual(self.shelve("Star Boat: The Journey (1979)", "Star Boat S01E01", "Star Boat (1966) S01E01", "Fog (2005) S01E01", "Fog: Bloopers"),
                          [("", "", "", ""), ("Star Boat", "Season 1", "1", ""), ("Star Boat (1966)", "Season 1", "1", ""),
                           ("Fog (2005)", "Season 1", "1", ""), ("Fog (2005)", "Extras", "", "Bloopers")])
+
+    def test_extras_with_numbers_are_still_extras(self):
+        self.assertEqual({one[:2] for one in self.shelve("Fog: Scene 1", "Fog: Scene 2", "Fog: Scene 3", "Fog S01E01")[1:]}, {("Fog", "Extras")})
+
+    def test_a_show_with_a_colon(self):
+        self.shelve("Star Fog: Rain S01E01", "Star Fog: Rain: Gag Reel", "Star Fog: Snow", "Star Fog: Rain: Part 3")
+        self.assertEqual([one["show"] and titles.renamed(one, "A: B") for one in self.shelf], ["A: B S01E01", "A: B: Gag Reel", "A: B: Part 3", ""])
+
+    def test_an_episode_zero_comes_first(self):
+        self.assertEqual([one[2] for one in self.shelve("Fog S01E01", "Fog S01 Rain", "Fog S01E00")], ["0", "1", ""])
 
     def test_what_comes_next(self):
         self.shelve("Fog S01E01", "Fog S01E02", "Fog S01E02 again", "Fog S02E01", "Fog S00E01", "Fog: Extra", "Moth (2011)", "Lone S01E01")
@@ -201,8 +260,9 @@ class Shows(unittest.TestCase):
         self.assertIsNone(self.follow("Lone S01E01", "random"))
 
     def test_another_name_for_a_show(self):
-        self.assertEqual([titles.renamed(title, "Mist") for title in ("Fog (2005) S01E01-E02 Pilot", "Fog: Gag Reel", "Fog 02 - Rain", "Fog 2015-07-22 x")],
-                         ["Mist S01E01-E02 Pilot", "Mist: Gag Reel", "Mist 02 - Rain", "Mist 2015-07-22 x"])
+        self.shelve("Fog (2005) S01E01-E02 Pilot", "Fog: Scene 3", "Fog (2005) 02 - Rain", "Fog (2005) 2015-07-22 x")
+        self.assertEqual([titles.renamed(film, "Mist") for film in self.shelf],
+                         ["Mist 02 - Rain", "Mist S01E01-E02 Pilot", "Mist 2015-07-22 x", "Mist: Scene 3"])
 
     def test_hostile_titles(self):
         self.shelve(*{(piece * 200)[:200] for piece in ("S01E01 ", "a 1 - ", ": ", "x E1 ", "² ", "1²", "- ", "٣ ", " ")}, "Odd S01E01 ²", "Odd S01E02 1²3")

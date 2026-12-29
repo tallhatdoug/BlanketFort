@@ -11,9 +11,9 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 try:
-    from app import worker
+    from app import names, worker
 except ImportError:
-    worker = None
+    names = worker = None
 
 SAID = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n{}\n"
 
@@ -110,6 +110,19 @@ class Space(unittest.TestCase):
         worker.disk.free = lambda: 1 << 40
         self.assertTrue(maker.convert({"id": "film", "source": "t/Fog/a.mkv"}))
         self.assertIn("state = 'failed'", maker.db.sql)
+
+
+@unittest.skipUnless(names, "psycopg is not installed")
+class Names(unittest.TestCase):
+    def test_an_update_only_renames_what_nobody_has_renamed(self):
+        rows = [{"id": n, "title": title, "source": f"some-id/Fog Season 2/{file}"}
+                for n, (title, file) in enumerate((("Fog 10", "10.avi"), ("The one with the boat", "9.avi"), ("Fog S02E01", "Fog.S02E01.avi")))]
+
+        def before(torrent, files):
+            self.assertEqual((torrent, files), ("Fog Season 2", [f"Fog Season 2/{n}.avi" for n in (9, 10)] + ["Fog Season 2/Fog.S02E01.avi"]))
+            return ["Fog 9", "Fog 10", "Fog S02E01"]
+
+        self.assertEqual(names.better(before, rows), [("Fog S02E10", 0)])
 
 
 if __name__ == "__main__":

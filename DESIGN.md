@@ -81,7 +81,7 @@ What does matter is how ffmpeg is used:
 
 ## Shows
 
-Which show, season and episode something is comes from its title: `S01E02`, a date, or a number that several titles share (`app/titles.py`). Nothing else is stored, so a new title is all it takes to move an episode, or to put two spellings of a show together.
+Which show, season and episode something is comes from its title: `S01E02`, a date, or a number that several titles share (`app/titles.py`). What a file's own name leaves out, its folders add when it arrives. Nothing else is stored, so a new title is all it takes to move an episode, or to put two spellings of a show together. After an update, titles that nobody has changed get the names that the new version gives (`app/names.py`).
 
 ## Rooms
 

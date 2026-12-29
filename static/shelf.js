@@ -10,6 +10,7 @@ const regular = (films) => (films.every(aside) ? films : films.filter((film) => 
 export const anyOf = (films) => regular(films)[Math.floor(Math.random() * regular(films).length)];
 
 export function nameOf(film) {                   // within its show
+  if (!film.number) return film.name || film.title;
   return film.name || (/^\d{4}$/.test(film.season) ? "" : "Episode " + film.number);
 }
 

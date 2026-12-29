@@ -32,7 +32,8 @@ world() {
         "${clip[@]}" -c:v libx265 -preset ultrafast -x265-params log-level=none -pix_fmt yuv420p10le -c:a ac3 "$b/film.mkv"
         printf '1\n00:00:01,000 --> 00:00:04,000\nGood evening.\n' >"$a/film.eng.srt"
         echo "Visit our site" >"$a/READ ME.txt"
-        for n in 1 2 3; do cp "$a/film.mkv" "$films/$show/Harbour.Lights.S01E0$n.1080p.WEB.x264-GRP.mkv"; done
+        for n in 1 2; do cp "$a/film.mkv" "$films/$show/Harbour.Lights.S01E0$n.1080p.WEB.x264-GRP.mkv"; done
+        cp "$a/film.mkv" "$films/$show/e03.mkv"
         for film in "$a" "$b" "$films/$show"; do python3 world.py make "$film" "/srv/world/added/$(basename "$film").torrent" http://203.0.113.2:6969/announce; done
         cp -r /srv/world/added /srv/world/torrents
     fi
@@ -61,6 +62,7 @@ kept() {
     fort status
     fort list
     [ "$(fort list | grep -c '  The Long Day (1998)\|  Small Sky (2021)\|Harbour Lights, 3 episodes')" = 3 ] || fail "something is gone from the library"
+    fort list "harbour lights" | grep -q "Harbour Lights S01E03" || fail "the third episode kept the name that the earlier version gave it"
     web -f -b /tmp/ana "$(cat /tmp/room)/film" | field film title || fail "Ana is no longer in her room"
     watch_them
 }

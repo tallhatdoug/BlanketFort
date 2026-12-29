@@ -319,9 +319,9 @@ async def rename_show(app, req, who):
     ids, show = several(req), text(req.json().get("name"), 120)
     if not show:
         raise Reject(400, "Type a name.")
-    episodes = await app.all("SELECT id, title FROM media WHERE id = ANY(%s::uuid[])", ids)
+    episodes = [film for film in await app.films() if film["show"] and film["id"] in ids]
     await app.run("UPDATE media SET title = new.title FROM unnest(%s::uuid[], %s::text[]) AS new (id, title) "
-                  "WHERE media.id = new.id", [e["id"] for e in episodes], [titles.renamed(e["title"], show) for e in episodes])
+                  "WHERE media.id = new.id", [e["id"] for e in episodes], [titles.renamed(e, show) for e in episodes])
     await look_again(app)
 
 

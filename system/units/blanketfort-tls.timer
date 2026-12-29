@@ -3,7 +3,6 @@ Description=Renew the Blanketfort certificate when it is due
 PartOf=blanketfort.target
 
 [Timer]
-OnBootSec=3min
 OnCalendar=hourly
 RandomizedDelaySec=10min
 Persistent=yes

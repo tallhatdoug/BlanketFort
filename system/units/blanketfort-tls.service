@@ -2,6 +2,8 @@
 Description=Blanketfort certificate check
 ConditionPathExists=/srv/blanketfort/library
 Wants=network-online.target
+# Let's Encrypt calls back through nginx. Asking without it only uses up tries.
+Requisite=nginx.service
 After=network-online.target nginx.service
 
 [Service]

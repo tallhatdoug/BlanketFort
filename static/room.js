@@ -6,6 +6,7 @@ import { createChat } from "/static/chat.js";
 import { createInterval } from "/static/interval.js";
 import { createPeople, personButtons } from "/static/people.js";
 import { Clock, correction, momentAt } from "/static/sync.js";
+import { createTV } from "/static/tv.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
@@ -24,8 +25,8 @@ let finished = false;   // the film has run to its end
 let everyone = [];      // who is here
 let loaded = null;      // id of the film in the video element
 let nudging = false;
-const cost = { near: 0.08, far: 0.3 };  // seconds lost by jumping within what is loaded, or
-                                        // beyond it. Learned as this device goes along
+const cost = { near: 0.08, far: 0.3, tv: 1.5 };   // seconds lost by jumping within what is loaded,
+                                        // beyond it, or on a TV. Learned as this device goes along
 let jumped = 0;         // when it last jumped, where to, and which kind
 let jumpedTo = null;
 let kind = "near";
@@ -139,6 +140,7 @@ function listen() {
     room.code = code = fresh.code;
     memory.set("room-" + code, room.id);
     history.replaceState(null, "", "/room#" + code);
+    showRoom();
   });
   on("ended", (end) => {
     over = true;
@@ -163,9 +165,27 @@ async function load(media) {
   if (loaded !== media || !film) return;
   addTracks(video, media, film.subs);
   video.poster = "/media/" + media + "/poster.jpg";
-  video.src = "/media/" + media + "/video.mp4";
+  video.src = film.src;
   showFilm(film);
 }
+
+// Connections drop, and the address of a film is only good for a day or so. Get a new one and
+// carry on, waiting longer each time it does not help.
+let failures = 0;
+function again() {
+  setTimeout(() => { if (video.error && loaded && !over) load(loaded).catch(again); }, Math.min(30, 2 ** failures++) * 1000);
+}
+video.addEventListener("error", again);
+video.addEventListener("playing", () => { failures = 0; });
+
+// A TV says where it is only about once a second, and takes a while over every jump. So with a TV,
+// being roughly right is good enough, and trying to be exact would make it stutter.
+const tv = createTV(video, $("tv"), {
+  changed: () => { video.playbackRate = 1; nudging = false; jumpedTo = null; jumped = performance.now(); },
+  none: () => trouble(new Error("No TV was found on this network.")),
+});
+const drifted = (gap, slack) => (tv.on ? Math.abs(gap) > 3 && (changed > jumped || performance.now() - jumped > 8000)
+  : Math.abs(gap) > slack);
 
 // Staying in step
 
@@ -184,7 +204,7 @@ function isLoaded(time) {
 
 // Aim a little ahead of the room, by as much as the jump itself will take.
 function catchUp(target) {
-  kind = isLoaded(target + 0.5) ? "near" : "far";
+  kind = tv.on ? "tv" : isLoaded(target + 0.5) ? "near" : "far";
   jump(Math.min(target + cost[kind], state.duration));
 }
 
@@ -192,7 +212,7 @@ function catchUp(target) {
 function learnFromJump() {
   if (jumpedTo === null || video.currentTime - jumpedTo < 0.02) return;
   const lost = (performance.now() - jumped) / 1000 - (video.currentTime - jumpedTo) / video.playbackRate;
-  cost[kind] = 0.5 * cost[kind] + 0.5 * Math.min(2, Math.max(0, lost));
+  cost[kind] = 0.5 * cost[kind] + 0.5 * Math.min(tv.on ? 6 : 2, Math.max(0, lost));
   jumpedTo = null;
 }
 
@@ -220,12 +240,12 @@ function follow() {
     if (!video.paused) video.pause();
     video.playbackRate = 1;
     jumpedTo = null;
-    if (!video.seeking && Math.abs(video.currentTime - target) > 0.05) jump(target);
+    if (!video.seeking && drifted(video.currentTime - target, 0.05)) jump(target);
     return tell();
   }
   const wait = state.at - now;          // a start is announced slightly before it happens
   if (wait > 15) {
-    if (!video.seeking && Math.abs(video.currentTime - state.pos) > 0.05) {
+    if (!video.seeking && drifted(video.currentTime - state.pos, 0.05)) {
       video.pause();                    // go there now and use the wait to load
       jump(state.pos);
       jumpedTo = null;
@@ -237,6 +257,10 @@ function follow() {
   tell();
   if (video.seeking || video.readyState < 3) return;
   learnFromJump();
+  if (tv.on) {
+    if (drifted(video.currentTime - target)) catchUp(target);
+    return;
+  }
   const fix = correction(video.currentTime - target, nudging, performance.now() - changed < 6000);
   nudging = fix.nudging;
   if (video.playbackRate !== fix.rate) video.playbackRate = fix.rate;
@@ -500,6 +524,8 @@ function showRoom() {
   $("seek").disabled = !canControl();
   $("invite").onclick = () => copy($("invite"), location.origin + "/room#" + room.code);
   fill($("closing"), room.role === "host" && el("p", {}, "Moderators can run the film and remove people."),
+    canControl() && el("p", {}, "To join from a TV with a web browser, open ", el("b", {}, location.host), " there and type ",
+      el("b", {}, room.code.slice(0, 4) + " " + room.code.slice(4)), "."),
     room.role === "host" && sure(el("button.also", { type: "button" }, "Change the link"), "The old link stops working. Change it?",
       () => telling(api("POST", path("/link")).then(() => chat.note("The link has changed. People already here can stay.")))),
     room.role === "host" && sure(el("button.also.grave", { type: "button" }, "Close room"), "Close it for everyone?",

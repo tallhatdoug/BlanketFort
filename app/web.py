@@ -76,8 +76,9 @@ class App:
 
     async def start(self):
         self.settings = {r["key"]: r["value"] for r in await self.all("SELECT * FROM settings")}
-        if "link_key" not in self.settings:
-            await self.set("link_key", os.urandom(32).hex())
+        for key in ("link_key", "film_key"):
+            if key not in self.settings:
+                await self.set(key, os.urandom(32).hex())
 
     async def tidy_forever(self):
         while True:
@@ -103,7 +104,9 @@ class App:
         cookie = req.cookies.get(COOKIE)
         if not cookie or len(cookie) > 100:
             return Who()
-        token = auth.digest(cookie)
+        return await self.session(auth.digest(cookie))
+
+    async def session(self, token):
         known = self.sessions.get(token)
         if known and known[1] > time.monotonic():
             return known[0]
@@ -124,6 +127,28 @@ class App:
         header = (f"{COOKIE}={cookie}; Path=/; Max-Age={SESSION_DAYS * 86400}; "
                   "Secure; HttpOnly; SameSite=Strict")
         return Who(token, admin, library), {"Set-Cookie": header}
+
+    async def may_see(self, who, media):
+        """With access to the library, any film. Otherwise the one that is on in their room."""
+        if who.admin or who.library or self.public:
+            return
+        key = (who.token, media)
+        if self.may_watch.get(key, 0) < time.monotonic():
+            seat = who.token and await self.one(
+                "SELECT 1 FROM members m JOIN rooms r ON r.id = m.room_id "
+                "WHERE m.session = %s AND NOT m.removed AND r.media_id = %s", who.token, media)
+            if not seat:
+                raise Reject(403, "Join a room or use an invite to watch this.")
+            self.may_watch[key] = time.monotonic() + 10
+
+    def film_address(self, who, media):
+        """Where one person gets a film. An Apple TV or a Chromecast fetches it by itself and has
+        no cookie to show, so who it is for is in the address. It works only as long as that
+        person may watch, and stays the same for half a day, so that browsers reuse what they
+        have loaded."""
+        seat, expires = who.token.hex() if who.token else "public", str((int(time.time()) // 43200 + 3) * 43200)
+        signature = auth.sign_link(self.settings["film_key"], f"{media}/{seat}", expires)
+        return f"/film/{media}/{seat}/{expires}/{signature}/video.mp4"
 
     async def member(self, who, room_id):
         """This person's place in a room, or a refusal."""
@@ -164,7 +189,7 @@ class App:
 
     async def ready_media(self, media_id):
         row = re.fullmatch(UUID, str(media_id)) and await self.one(
-            "SELECT id::text, title, duration, quiet FROM media "
+            "SELECT id::text, title, duration, quiet, subs FROM media "
             "WHERE id = %s AND state = 'ready' AND NOT remove", media_id)
         if not row:
             raise Reject(404, "That film is not in the library.")
@@ -325,32 +350,36 @@ async def enter(app, req, who):
 
 # Watching
 
-def send_file(media, file):
+def send_file(media, file, origin="same-origin"):
     kind = {"mp4": "video/mp4", "jpg": "image/jpeg", "vtt": "text/vtt; charset=utf-8"}
     return Response(200, b"", {"X-Accel-Redirect": f"/_library/{media}/{file}",
                                "Content-Type": kind[file.rsplit(".", 1)[1]],
-                               "Cache-Control": "private, max-age=3600"})
+                               "Cache-Control": "private, max-age=3600",
+                               "Cross-Origin-Resource-Policy": origin})
 
 
-@route("GET", r"/media/{media}/(?P<file>video\.mp4|poster\.jpg|sub-\d{1,2}\.vtt)")
+@route("GET", r"/media/{media}/(?P<file>poster\.jpg|sub-\d{1,2}\.vtt)")
 async def media_file(app, req, who, media, file):
-    if not (who.admin or who.library or app.public):
-        key = (who.token, media)
-        if app.may_watch.get(key, 0) < time.monotonic():
-            seat = who.token and await app.one(
-                "SELECT 1 FROM members m JOIN rooms r ON r.id = m.room_id "
-                "WHERE m.session = %s AND NOT m.removed AND r.media_id = %s", who.token, media)
-            if not seat:
-                raise Reject(403, "Join a room or use an invite to watch this.")
-            app.may_watch[key] = time.monotonic() + 10
+    await app.may_see(who, media)
     return send_file(media, file)
+
+
+# The film itself needs no cookie, only the right address. A Chromecast plays it from inside a page
+# of Google's, which is another origin.
+
+@route("GET", r"/film/{media}/(?P<seat>[0-9a-f]{64}|public)/(?P<expires>\d{10,11})/(?P<signature>[\w-]{24})/video\.mp4")
+async def film_file(app, req, who, media, seat, expires, signature):
+    if not auth.link_is_good(app.settings["film_key"], f"{media}/{seat}", expires, signature):
+        raise Reject(403, "This address has expired.")
+    await app.may_see(Who() if seat == "public" else await app.session(bytes.fromhex(seat)), media)
+    return send_file(media, "video.mp4", "cross-origin")
 
 
 @route("GET", r"/s/{media}/(?P<expires>\d{10,11})/(?P<signature>[\w-]{24})/[^/]{0,100}")
 async def signed_file(app, req, who, media, expires, signature):
     if not auth.link_is_good(app.settings["link_key"], media, expires, signature):
         raise Reject(403, "This link has expired.")
-    return send_file(media, "video.mp4")
+    return send_file(media, "video.mp4", "cross-origin")
 
 
 @route("GET", "/api/library", "library")
@@ -358,6 +387,12 @@ async def library(app, req, who):
     return {"films": await app.all(
         "SELECT id, title, duration, width, height, size_bytes AS size, subs, method "
         "FROM media WHERE state = 'ready' AND NOT remove ORDER BY added_at DESC, position")}
+
+
+@route("GET", "/api/media/{media}", "library")
+async def one_film(app, req, who, media):
+    film = await app.ready_media(media)
+    return {**{key: film[key] for key in ("id", "title", "duration", "subs")}, "src": app.film_address(who, media)}
 
 
 @route("POST", "/api/media/{media}/link", "library")
@@ -552,8 +587,8 @@ async def room_film(app, req, who, room):
     """Title and subtitles of whatever the room is showing now."""
     await app.member(who, room)
     media = (await app.room(room)).playback.media_id
-    return {"film": media and await app.one(
-        "SELECT id, title, duration, subs FROM media WHERE id = %s", media)}
+    film = media and await app.one("SELECT id, title, duration, subs FROM media WHERE id = %s", media)
+    return {"film": film and {**film, "src": app.film_address(who, media)}}
 
 
 @route("GET", "/api/rooms/{room}/events")

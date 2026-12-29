@@ -47,7 +47,7 @@ function door(code) {
     wrong.textContent = "";
     try {
       const got = await api("POST", "/api/enter", { code: field.value });
-      if (got.room) location.href = "/room#" + field.value.trim();
+      if (got.room) location.href = "/room#" + field.value.toUpperCase().replace(/[^0-9A-Z]/g, "");
       else location.reload();
     } catch (problem) { wrong.textContent = problem.message; }
   };

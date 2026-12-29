@@ -256,6 +256,7 @@ button.line:hover .letters { color: var(--red); }
 .mute .on, .mute .off { fill: none; stroke: #dbe3e6; stroke-width: 2; }
 .mute[aria-pressed=true] .on, .mute[aria-pressed=false] .off { visibility: hidden; }
 .desk .volume { width: 84px; accent-color: #dbe3e6; }
+#tv[aria-pressed=true] { color: var(--aisle); font-weight: 600; }
 .desk select { background: #000; border: 1px solid #5c6a70; padding: 6px 4px; width: 8.6em; }
 
 /* Beside the film: what is said, what could be next, who is here */
@@ -321,6 +322,7 @@ button.line:hover .letters { color: var(--red); }
 .people-here b { margin-right: 8px; overflow-wrap: anywhere; }
 .people-here li .also { padding: 4px 0 0; margin-right: 16px; font-size: 15px; }
 .closing p { color: #9fadb3; font-size: 15px; padding: 14px 0 4px; }
+.closing b { margin: 0; color: #dbe3e6; }
 
 /* The ballot: the letterboard again, with the lights down. Votes light up the rail. */
 
@@ -371,7 +373,7 @@ button.line:hover .letters { color: var(--red); }
   .desk .keys .clock { margin-right: auto; }
   .desk .play { padding: 6px 10px; min-width: 70px; }
   .desk .keys > .control { margin-right: 11px; }         /* so that it all stays on one row */
-  .hall:not(.guest) .whole { display: none; }
+  .hall:not(.guest) .whole, .unit { display: none; }
   .pick-one { padding: 5px 10px; margin-right: 10px; }
   .plan .also { margin-right: 14px; }
   .plan .also:last-child { margin-right: 0; }

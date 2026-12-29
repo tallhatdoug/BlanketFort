@@ -16,9 +16,7 @@ function remember(value) {
 }
 
 async function start() {
-  const films = (await api("GET", "/api/library")).films;
-  const film = films.find((one) => one.id === id);
-  if (!film) throw new Error("That film is not on the board any more.");
+  const film = await api("GET", "/api/media/" + encodeURIComponent(id));
   title.textContent = film.title;
   document.title = film.title;
   addTracks(video, film.id, film.subs);
@@ -29,7 +27,7 @@ async function start() {
   setInterval(() => { if (!video.paused) remember(Math.floor(video.currentTime)); }, 5000);
   video.addEventListener("ended", () => remember(0));
   video.addEventListener("error", () => { title.textContent = "The video stopped loading. Reload the page to go on."; });
-  video.src = "/media/" + film.id + "/video.mp4";
+  video.src = film.src;
 }
 
 start().catch((problem) => {

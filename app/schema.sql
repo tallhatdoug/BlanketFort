@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS chat (
     member      text NOT NULL,          -- a member's id, or 'host'
     name        text NOT NULL,
     role        text NOT NULL,
-    said        text NOT NULL
+    said        text NOT NULL,
+    key         text                    -- made up by the page, so that a message sent twice is said once
 );
 CREATE INDEX IF NOT EXISTS chat_by_room ON chat (room_id, id);
 
@@ -112,6 +113,7 @@ ALTER TABLE rooms ADD COLUMN IF NOT EXISTS breaks jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE rooms ADD COLUMN IF NOT EXISTS plan jsonb;
 ALTER TABLE rooms ADD COLUMN IF NOT EXISTS follow text NOT NULL DEFAULT 'next';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS cohost text;
+ALTER TABLE chat ADD COLUMN IF NOT EXISTS key text;
 ALTER TABLE invites ADD COLUMN IF NOT EXISTS cohost boolean NOT NULL DEFAULT false;
 ALTER TABLE torrents ADD COLUMN IF NOT EXISTS files jsonb;
 ALTER TABLE torrents ADD COLUMN IF NOT EXISTS picked jsonb;

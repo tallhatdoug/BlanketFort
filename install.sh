@@ -441,6 +441,11 @@ quietly systemctl enable blanketfort-firewall.service blanketfort.target blanket
     blanketfort-worker.service blanketfort-mediabox.socket blanketfort-torrent.service blanketfort-tls.timer
 quietly systemctl restart blanketfort-firewall.service
 
+# On an ordinary home line, seconds of film pile up here on their way to a browser, and everything
+# else for it waits behind them. With less of that in the kernel, a page takes one second, not ten.
+echo 'net.ipv4.tcp_notsent_lowat = 131072' >/etc/sysctl.d/60-blanketfort.conf
+{ echo 131072 >/proc/sys/net/ipv4/tcp_notsent_lowat; } 2>>"$LOG" || true
+
 edit=(-e "s/@HOST@/$URL_HOST/g")
 if [ -n "$IS_IP" ]; then edit+=(-e '/^#DOMAIN#/d' -e 's/@DEFAULT@/ default_server/'); else edit+=(-e 's/^#DOMAIN# \?//' -e 's/@DEFAULT@//'); fi
 [ -e /proc/net/if_inet6 ] || edit+=(-e '/listen \[::\]/d')

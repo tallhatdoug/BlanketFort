@@ -15,6 +15,7 @@ episode. It starts after a countdown, unless someone in charge would rather stay
 
 import asyncio
 import collections
+import itertools
 import json
 import time
 import unicodedata
@@ -37,6 +38,7 @@ LONGEST_COUNTDOWN = 75      # late votes make it longer, but not forever
 GATHER_MS = 2500      # then every screen gets this long to load the beginning
 
 RANK = {"viewer": 0, "mod": 1, "cohost": 2, "host": 3}      # everyone looks after those below them
+CONDITIONS = ("ok", "buffering", "away")                    # how it goes in a tab, best first
 
 _OFFSET = time.time() - time.monotonic()
 
@@ -185,14 +187,16 @@ class Pace:
 
 
 class Stream:
-    """One open browser tab.
+    """One open browser tab. The same person can have several.
 
     For most news only the latest matters, so a slow browser never gets a backlog of it. Chat is
     different: every message counts, in order.
     """
+    numbers = itertools.count(1)
 
-    def __init__(self, member):
-        self.member, self.latest, self.queue, self.wake = member, {}, [], asyncio.Event()
+    def __init__(self, member, token=None):
+        self.member, self.token, self.tab = member, token, next(self.numbers)
+        self.latest, self.queue, self.wake = {}, [], asyncio.Event()
         self.condition = "ok"
         self.closed = False
 
@@ -215,7 +219,7 @@ class Stream:
         while True:
             await self.wake.wait()
             self.wake.clear()
-            batch, self.latest, self.queue = [*self.latest.items(), *self.queue], {}, []
+            batch, self.latest, self.queue = [*self.queue, *self.latest.items()], {}, []
             if batch:
                 yield b"".join(f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode()
                                for kind, data in batch)
@@ -249,6 +253,7 @@ class Room:
         self.streams = set()
         self.tints = {}           # member id -> which colour their name has, in order of arrival
         self.chat = collections.deque((self.tinted(line) for line in chat), CHAT_KEPT)
+        self.talking = asyncio.Lock()       # one message after the other, so that everyone sees the same order
         self.votes = None         # {member id: film id} while a vote is open, oldest first
         self.seen = {}            # member id -> networks they came from. Kept in memory only
         self.barred = set()       # networks of people who were removed, until the link changes
@@ -347,13 +352,13 @@ class Room:
 
     # Coming and going
 
-    def join(self, member):
+    def join(self, member, token=None):
         if len(self.streams) >= MAX_VIEWERS:
             return None
-        stream = Stream(member)
+        stream = Stream(member, token)
         self.streams.add(stream)
         self.playback.settle(now_ms())
-        stream.send("you", {"id": member["id"], "role": member["role"]})
+        stream.send("you", {"id": member["id"], "role": member["role"], "tab": stream.tab})
         stream.send("state", self.state())
         stream.send("vote", self.ballot(member["id"]))
         stream.add("chat", list(self.chat))
@@ -363,6 +368,18 @@ class Room:
     def leave(self, stream):
         self.streams.discard(stream)
         self.soon("roster")
+
+    def hang_up(self, whom):
+        """These tabs call again by themselves, and are then treated as whoever they are by now."""
+        for stream in self.streams:
+            if whom(stream):
+                stream.close()
+
+    def rename(self, member_id, name):
+        for stream in self.streams:
+            if stream.member["id"] == member_id and stream.member["name"] != name:
+                stream.member["name"] = name
+                self.soon("roster")
 
     def came_from(self, member_id, network):
         if network != "unknown":
@@ -382,7 +399,7 @@ class Room:
         for stream in self.streams:
             if stream.member["id"] == member_id:
                 stream.member["role"] = role
-                stream.send("you", {"id": member_id, "role": role})
+                stream.send("you", {"id": member_id, "role": role, "tab": stream.tab})
         self.soon("roster")
 
     def remove(self, member_id):
@@ -402,23 +419,23 @@ class Room:
             stream.send("ended", {"reason": "closed"})
             stream.close()
 
-    def report(self, member_id, condition):
+    def report(self, member_id, condition, tab=None):
         changed = False
         for stream in self.streams:
-            if stream.member["id"] == member_id and stream.condition != condition:
+            if stream.member["id"] == member_id and tab in (None, stream.tab) and stream.condition != condition:
                 stream.condition, changed = condition, True
         if changed:
             self.soon("roster")
 
     def roster(self):
+        """Everyone once, however many tabs they have. If all is well in one of those, it is with them."""
         people = {}
         for stream in self.streams:
             member = stream.member
             seen = people.setdefault(member["id"], {
                 "id": member["id"], "name": member["name"], "role": member["role"],
-                "tint": self.tint(member["id"]), "condition": "ok"})
-            if stream.condition != "ok":
-                seen["condition"] = stream.condition
+                "tint": self.tint(member["id"]), "condition": stream.condition})
+            seen["condition"] = min(seen["condition"], stream.condition, key=CONDITIONS.index)
         return sorted(people.values(), key=lambda p: (-RANK[p["role"]], p["name"].lower(), p["id"]))
 
     def link_changed(self, code):

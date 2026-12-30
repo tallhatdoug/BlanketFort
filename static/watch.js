@@ -1,6 +1,7 @@
 // Watching alone. The browser's own controls work best across phones, TVs and remotes.
 
 import { addTracks, api, memory } from "/static/common.js";
+import { createTurn } from "/static/onetab.js";
 
 const COUNTDOWN = 10;            // seconds until the next episode
 const $ = (id) => document.getElementById(id);
@@ -9,6 +10,25 @@ const [first, asked] = location.hash.slice(1).split("+");        // which title,
 const seen = [];                 // what was on here, so that random episodes do not repeat
 let film = null;
 let counting = 0;
+let resume = null;               // {at, playing} of a film that went to another tab
+
+const turn = createTurn(video, {
+  lose() {
+    if (video.readyState) resume = { at: video.currentTime, playing: !video.paused };
+    stop();
+    video.removeAttribute("src");
+    video.load();
+    $("elsewhere").hidden = false;
+  },
+  win: back,
+});
+
+function back() {
+  $("elsewhere").hidden = true;
+  video.src = film.src;
+  if (!resume || resume.playing) video.play().catch(() => {});
+}
+$("here").onclick = () => { turn.insist(); back(); };
 
 async function start(id) {
   stop();
@@ -16,7 +36,7 @@ async function start(id) {
   $("title").textContent = document.title = film.title;
   seen.push(film.id);
   addTracks(video, film.id, film.subs);
-  video.src = film.src;
+  if (turn.ask()) video.src = film.src; else $("elsewhere").hidden = false;
   after().then((then) => { $("after").hidden = !then.in_show; }, () => {});
 }
 
@@ -28,12 +48,13 @@ $("how").onchange = () => { memory.set("after", $("how").value); stop(); };
 // Where someone stopped, per title
 const place = () => "place-" + film.id;
 video.addEventListener("loadedmetadata", () => {
-  const left = Number(memory.get(place()));
-  if (left > 30 && left < film.duration - 60) video.currentTime = left;
+  const left = resume ? resume.at : Number(memory.get(place()));
+  if (resume || (left > 30 && left < film.duration - 60)) video.currentTime = left;
+  resume = null;
 });
 setInterval(() => { if (film && !video.paused) memory.set(place(), String(Math.floor(video.currentTime))); }, 5000);
 video.addEventListener("error", () => {
-  if (film) $("title").textContent = "The video stopped loading. Reload the page to go on.";
+  if (film && video.error && !turn.waiting) $("title").textContent = "The video stopped loading. Reload the page to go on.";
 });
 
 // Up next

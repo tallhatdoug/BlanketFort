@@ -562,6 +562,33 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b'"pos": 49', batch)
         await events.aclose()
 
+    async def test_one_person_with_several_tabs(self):
+        first, second, ben = self.join("1", "Ana"), self.join("1", "Ana"), self.join("2", "Ben")
+        self.assertEqual(len({one.latest["you"]["tab"] for one in (first, second, ben)}), 3)
+        self.room.report("1", "away", first.tab)                        # she looks at the other one
+        self.assertEqual([(p["name"], p["condition"]) for p in self.room.roster()], [("Ana", "ok"), ("Ben", "ok")])
+        self.room.report("1", "ok", first.tab)                          # and now at that one
+        self.room.report("1", "away", second.tab)
+        self.assertEqual(self.room.roster()[0]["condition"], "ok")
+        self.room.report("1", "buffering", first.tab)
+        self.assertEqual(self.room.roster()[0]["condition"], "buffering")
+        self.room.report("1", "away", ben.tab)                          # nobody speaks for someone else
+        self.room.rename("1", "Anna")
+        self.assertEqual([(p["name"], p["condition"]) for p in self.room.roster()], [("Anna", "buffering"), ("Ben", "ok")])
+        self.room.say({"id": 1, "by": "1", "name": "Anna", "role": "viewer", "said": "x"})
+        self.assertEqual([one.queue[-1][1]["id"] for one in (first, second, ben)], [1, 1, 1])
+        self.room.hang_up(lambda stream: stream is second)
+        self.assertEqual([one.closed for one in (first, second, ben)], [False, True, False])
+        self.room.remove("1")
+        self.assertEqual([one.closed for one in (first, second, ben)], [True, True, False])
+
+    async def test_the_conversation_comes_before_what_is_on(self):
+        self.room.say({"id": 1, "by": "2", "name": "B", "role": "viewer", "said": "x"})
+        events = self.join("1", "Ana").events()
+        await anext(events)
+        self.assertTrue((await anext(events)).startswith(b"event: chat\n"))
+        await events.aclose()
+
     async def test_a_stuck_viewer_is_made_to_start_again(self):
         stuck = self.join("1", "A")
         for n in range(rooms.FAR_BEHIND + 1):

@@ -230,5 +230,132 @@ class PlayingOn(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.on, "Fog S01E01")
 
 
+class Database:
+    """As much of one as a room needs. Everything takes a moment, so that things can overtake each other."""
+
+    def __init__(self, app, people):
+        self.people, self.chat = people, []
+        app.one, app.run, app.all = self.one, self.run, self.all
+
+    async def one(self, sql, *values):
+        await asyncio.sleep(0.001 * (len(self.chat) % 3))
+        if "INSERT INTO chat" in sql:
+            self.chat.append(values)
+            return {"id": len(self.chat)}
+        if "FROM members" in sql:
+            return self.people.get(values[-1])
+        raise AssertionError(sql)
+
+    async def run(self, sql, *values):
+        await asyncio.sleep(0)
+        if "removed = true" in sql:
+            self.people = {token: one for token, one in self.people.items() if one["id"] != values[0]}
+        return 1
+
+    async def all(self, *_):
+        return []
+
+
+@unittest.skipUnless(web, "psycopg is not installed")
+class InARoom(unittest.IsolatedAsyncioTestCase):
+    ROOM = "33333333-3333-4333-8333-333333333333"
+
+    def setUp(self):
+        self.app = web.App(None)
+        self.app.settings = {"film_key": "ab" * 32}
+        self.ana, self.ben = web.Who(b"\1" * 32), web.Who(b"\2" * 32)
+        self.who = {who.token: who for who in (self.ana, self.ben)}
+
+        async def session(token):
+            return self.who.get(token, web.Who())
+
+        async def identify(req):
+            return self.who.get(req.cookies.get("who", "").encode("latin-1"), web.Who())
+        self.app.session, self.app.identify = session, identify
+        self.data = Database(self.app, {self.ana.token: {"id": "a", "name": "Ana", "role": "viewer"},
+                                        self.ben.token: {"id": "b", "name": "Ben", "role": "viewer"}})
+        self.room = self.app.live[self.ROOM] = web.rooms.Room(self.ROOM, "Room", web.rooms.Playback())
+        self.addCleanup(self.room.end)
+
+    async def ask(self, method, path, who=None, data=None):
+        request = Request({"REQUEST_METHOD": method, "DOCUMENT_URI": path, "CONTENT_TYPE": "application/json",
+                           "HTTP_SEC_FETCH_SITE": "same-origin",
+                           "HTTP_COOKIE": f"who={who.token.decode('latin-1')}" if who else ""},
+                          web.json.dumps(data or {}).encode())
+        try:
+            return await self.app.handle(request)
+        except Reject as refusal:
+            return refusal
+
+    async def say(self, who, words, key=None):
+        return (await self.ask("POST", f"/api/rooms/{self.ROOM}/chat", who, {"say": words, "key": key})).status
+
+    def said(self):
+        return [line["said"] for line in self.room.chat]
+
+    async def test_a_message_sent_twice_is_said_once(self):
+        self.assertEqual(await asyncio.gather(*(self.say(self.ana, "hello", "key-1") for _ in range(4))), [204] * 4)
+        await self.say(self.ana, "hello", "key-1")                      # and again, much later
+        self.assertEqual((self.said(), len(self.data.chat)), (["hello"], 1))
+        await self.say(self.ana, "hello", "key-2")                      # but she may say it once more
+        await self.say(self.ben, "hello", "key-1")                      # and so may he, whatever his key is
+        await self.say(self.ben, "no key")
+        await self.say(self.ben, "no key")
+        self.assertEqual(self.said(), ["hello", "hello", "hello", "no key", "no key"])
+
+    async def test_everybody_sees_the_same_order(self):
+        tabs = [self.room.join({"id": one, "name": one, "role": "viewer"}) for one in "ab"]
+        await asyncio.gather(*(self.say(who, f"{who.token[0]}-{n}", str(n)) for n in range(4) for who in (self.ana, self.ben)))
+        for tab in tabs:
+            seen = [data["id"] for kind, data in tab.queue if kind == "said"]
+            self.assertEqual(seen, sorted(seen))
+            self.assertEqual(len(seen), 8)
+        self.assertEqual(self.said(), [row[4] for row in self.data.chat])
+
+    async def test_no_last_word_from_someone_who_was_removed(self):
+        async with self.room.talking:                                   # she writes while she is being removed
+            late = asyncio.ensure_future(self.say(self.ana, "one more"))
+            await asyncio.sleep(0.01)
+            await self.data.run("UPDATE members SET removed = true", "a")
+        self.assertEqual((await late, self.said()), (403, []))
+
+    async def test_reading_without_the_cookie(self):
+        reads = self.app.seat_address(self.ana, self.ROOM)
+        stream = await self.ask("GET", f"{reads}/events")
+        self.assertIsInstance(stream, web.room_routes.EventStream)
+        self.assertEqual(next(iter(self.room.streams)).member["name"], "Ana")
+        stream.on_close()
+        self.assertEqual((await self.ask("GET", f"/api/rooms/{self.ROOM}/events")).status, 403)          # nobody in particular
+        for wrong in (reads.replace(self.ROOM, FILM), reads.replace("01" * 32, "02" * 32), reads[:-60] + "x" + reads[-59:]):
+            self.assertIn((await self.ask("GET", f"{wrong}/events")).status, (403, 404), wrong)
+        self.assertEqual(web.json.loads((await self.ask("GET", reads)).body)["you"], "a")
+        for more in ("/", "/chat", "/control", "/close", "/link"):      # it is for reading, and only this much
+            self.assertEqual((await self.ask("GET", reads + more)).status, 404)
+            self.assertEqual((await self.ask("POST", reads + more)).status, 404)
+        film = self.app.film_address(self.ana, self.ROOM).split("/")    # an address for a film opens no room
+        self.assertEqual((await self.ask("GET", f"/as/{'/'.join(film[3:6])}/api/rooms/{self.ROOM}/events")).status, 403)
+        del self.data.people[self.ana.token]                            # removed from the room
+        self.assertEqual((await self.ask("GET", f"{reads}/events")).status, 403)
+
+    async def test_signing_out_hangs_up_every_tab(self):
+        for who in (self.ana, self.ana, self.ben):
+            self.room.join({"id": "x", "name": "X", "role": "viewer"}, who.token)
+        await self.app.forget(self.ana.token)
+        self.assertEqual(sorted(stream.closed for stream in self.room.streams), [False, True, True])
+
+    async def test_two_people_press_play_next(self):
+        self.who[self.ben.token].admin = True
+        went = []
+
+        async def go_on(room):
+            went.append(room.upcoming["id"])
+            room.upcoming = {"id": OTHER, "title": "The one after", "by": "next"}
+        self.app.go_on = go_on
+        self.room.upcoming = {"id": FILM, "title": "Next", "by": "next"}
+        press = {"do": "next", "media": FILM}
+        answers = [await self.ask("POST", f"/api/rooms/{self.ROOM}/control", self.ben, press) for _ in range(3)]
+        self.assertEqual((went, [answer.status for answer in answers]), ([FILM], [200] * 3))
+
+
 if __name__ == "__main__":
     unittest.main()

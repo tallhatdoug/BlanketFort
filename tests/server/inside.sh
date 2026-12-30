@@ -69,14 +69,16 @@ kept() {
 
 # Somebody puts on the first episode, and then nobody touches anything.
 plays_on() {
-    local site code room title
+    local site code room title reads
     say "One episode after another"
+    [ "$(cat /proc/sys/net/ipv4/tcp_notsent_lowat)" = 131072 ] || fail "film can pile up in front of everything else"
     site=$(fort link "long day") site=${site%%/s/*}
     ask() { web -f -b /tmp/host -c /tmp/host -H "Origin: $site" -H 'Content-Type: application/json' -d "$2" "$site/api/$1"; }
     code=$(fort room "harbour lights" | grep -o '#[A-Z0-9]*' | tr -d '#')
     ask enter "{\"code\": \"$(fort hostcode)\"}" | grep -q host || fail "the host code does not work"
     room=$(ask enter "{\"code\": \"$code\", \"name\": \"Kim\"}" | field room)
-    web -N -b /tmp/host --max-time 90 "$site/api/rooms/$room/events" >/tmp/events 2>/dev/null &      # it needs an audience
+    reads=$(web -f -b /tmp/host "$site/api/rooms/$room" | field reads)
+    web -N --max-time 90 "$site$reads/events" >/tmp/events 2>/dev/null &      # it needs an audience. That one shows no cookie
     sleep 1
     ask "rooms/$room/control" '{"do": "play"}' >/dev/null
     ask "rooms/$room/control" '{"do": "seek", "to": 17}' >/dev/null
@@ -88,6 +90,10 @@ plays_on() {
     [ "$title" = "Harbour Lights S01E02" ] || fail "after the first episode came \"$title\""
     grep -q '"starts": [0-9]' /tmp/events || fail "there was no countdown"
     echo "$title came by itself."
+    say "The same message, sent three times"
+    for _ in 1 2 3; do ask "rooms/$room/chat" '{"say": "Good evening", "key": "once-and-only-once"}'; done
+    sleep 1
+    [ "$(grep -c 'Good evening' /tmp/events)" = 1 ] || fail "it was said $(grep -c 'Good evening' /tmp/events) times"
 }
 
 watch_them() {

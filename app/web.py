@@ -38,14 +38,9 @@ async def me(app, req, who):
 @route("POST", "/api/logout")
 async def logout(app, req, who):
     if who.token:
-        await forget(app, who.token)
+        await app.forget(who.token)
     return Response.json({}, headers={
         "Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"})
-
-
-async def forget(app, token):
-    await app.run("DELETE FROM sessions WHERE token = %s", token)
-    app.sessions.pop(token, None)
 
 
 @route("POST", "/api/enter")
@@ -85,7 +80,7 @@ async def enter_as_host(app, who, code, _name, _network):
     if not good:
         return None
     if who.token:
-        await forget(app, who.token)
+        await app.forget(who.token)
     _, headers = await app.new_session(admin=True)
     return {"role": "host"}, headers
 
@@ -137,17 +132,20 @@ async def enter_room(app, who, code, name, network):
         return {**answer, "you": known or ""}, headers
     if who.admin:
         await app.set("host_name", name)
+        for live in app.live.values():
+            live.rename("host", name)
         return answer, headers
     if not who.token:
         who, headers = await app.new_session()
     member = await app.one(
         "INSERT INTO members (room_id, session, name) VALUES (%s, %s, %s) "
         "ON CONFLICT (room_id, session) DO UPDATE SET name = excluded.name "
-        "WHERE NOT members.removed RETURNING id::text",
+        "WHERE NOT members.removed RETURNING id::text, name",
         room.id, who.token, room.free_name(name, seat and seat["id"], app.host_name))
     if not member:
         raise Reject(403, "You were removed from this room.")
     room.came_from(member["id"], network)
+    room.rename(member["id"], member["name"])           # in the tabs where they are already
     return answer, headers
 
 
@@ -405,6 +403,8 @@ async def new_host_code(app, req, who):
     await app.set("admin", await asyncio.to_thread(auth.hash_code, code))
     await app.run("DELETE FROM sessions WHERE admin")
     app.sessions.clear()
+    for room in app.live.values():
+        room.hang_up(lambda stream: stream.member["id"] == "host")
     return {"code": auth.grouped(code, 5)}
 
 

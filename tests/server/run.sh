@@ -79,7 +79,8 @@ if [ "$1" = debian12 ]; then
     restart deploy --yes --upgrade-debian
     on_server 'grep PRETTY /etc/os-release; uname -r; systemctl --failed --no-legend; ls /etc/postgresql; grep -q "^VERSION_ID=\"13\"" /etc/os-release'
 fi
-LAST=dd2f8f8            # an earlier version. Whatever is on a server that has it must survive this one
+# Two earlier versions. Whatever is on a server that has one must survive this one.
+LAST=814f101; [ "$1" != debian12 ] || LAST=dd2f8f8
 if git -C "$HERE" cat-file -e $LAST 2>/dev/null; then
     say "An earlier version, set up as someone who is not root, with nothing chosen"
     mkdir "$WORK/last"; git -C "$HERE/../.." archive $LAST | tar -x -C "$WORK/last"

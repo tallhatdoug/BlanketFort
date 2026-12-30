@@ -88,14 +88,25 @@ Which show, season and episode something is comes from its title: `S01E02`, a da
 - **What comes next** is settled by the server: the leader of the vote, or else the next or a random episode. It starts after a countdown that anyone in charge can stop, and only if somebody is there. In a tie, whoever got there first is ahead.
 - **Removing someone** takes their seat, their messages and their vote, and bars their network address from that link until the link changes. The address is only kept in memory. Others in the same home who have not joined yet are turned away too.
 - **Chat** is built as text, never as HTML. Links are not clickable, because in a room of strangers they are how people get tricked. The last 500 messages are kept until the room closes.
+- **A message is said once,** in the same order for everyone. The page gives each one a key and shows it in grey until it is there. If no answer comes, it sends it again, and the server knows it by its key.
 - **Names** cannot be borrowed. A second Ana becomes *Ana 2*, look-alike letters included, and nobody can call themselves Host.
 - **Votes** live in memory, one per person, and are used up when their title goes on. A vote is the only time guests of a room see the library's titles.
 
 ## Staying in sync
 
-The server keeps one fact per room: the film was here at this moment, and is playing or paused. Each browser works out the server's clock and compares. Under 60 ms it does nothing, under a second it plays up to 10% faster or slower, and beyond that it jumps. The host's player follows the same rule.
+The server keeps one fact per room: the film was here at this moment, and is playing or paused. Each browser works out the server's clock and compares. Under 60 ms it does nothing, under a second it plays 5 or 10% faster or slower until it fits, and beyond that it jumps. Some browsers lose a moment with every change of speed, WebKit on Linux the most. One that is thrown off by that may stay up to 0.4 seconds off. The host's player follows the same rules.
 
 **Intermissions** are part of that fact, not a timer: at this point in the film, stand still for this long. Browser and server do the same sums (`static/sync.js`, `app/rooms.py`), so a break begins and ends everywhere without a signal, even when the host has left or the server restarts. ffmpeg finds the longest silence near the middle and near every full hour, and the break moves there.
+
+## Two connections, not one
+
+A browser puts everything that carries the login cookie on one HTTP/2 connection, for all its tabs together, and only takes in so much on it at a time. Film that has arrived but is not needed yet counts against that. So a film could keep a chat message or a pause waiting: for seconds on an ordinary line, and with several tabs and a paused film, until somebody pressed play.
+
+- **News from a room and the clock come without the cookie,** because browsers [keep those requests on a connection of their own](https://fetch.spec.whatwg.org/#connections). The address says who is asking, as a film's does. It is good for a day or so, only for reading, and only for that room (`static/live.js`).
+- **One tab has the film.** The one opened last gets it, and when it closes, the one before carries on (`static/onetab.js`).
+- **Less film waits in the kernel.** Setup limits how much is handed over ahead of time (`tcp_notsent_lowat`), so that pages do not queue behind it. Full speed stays the same.
+
+With an 8 Mbit/s film on a 12 Mbit/s line, a pause arrives after 0.03 seconds instead of 2.4, and someone who opens a second tab is in the room after 2 seconds instead of 30.
 
 ## TVs
 
@@ -133,13 +144,14 @@ These were tried separately, mostly on Ubuntu:
 | Torrents | Magnet links, files and web addresses. Films with extras, season packs, an 800-episode show, hostile file lists, a disk that is nearly full or fills up halfway |
 | Library | 1,200 episodes and films, on a computer and a phone |
 | Kinds of files | 46, from XviD, DVD and phone videos to 4K HDR10, HLG, AV1 and VP9. Interlaced, cut off, without a length |
-| Titles | 1,014 real release names from the tests of [guessit](https://github.com/guessit-io/guessit). 842 came out exactly as it expects, most of the others readable |
+| Titles | 1,014 real release names from the tests of [guessit](https://github.com/guessit-io/guessit). 852 came out exactly as it expects, most of the others readable |
 | Subtitles | Inside the file and beside it, in four kinds of encoding, with adverts, drawings and scripts in them |
 | Hostile input | Renamed programs, noise, playlists, half files, path escapes, scripts as titles and chat messages |
 | Sandboxes | A probe inside each one tried networks, keys, files, sockets and SQL |
 | Permissions | On every change, six people from stranger to host try 43 things each (`tests/server/permissions.py`). By hand, 300 odder requests |
 | Playing on | Votes and episodes that start with nobody in charge, everyone within 20 ms of each other |
 | Rooms | Six people on phone to desktop screens, usually within 0.15 s of each other, one on a slow link. Chrome, WebKitGTK (Safari's engine) and a Firefox-based browser together. 150 people in one room with a busy chat, for 10% of one core |
+| Several tabs | Two of one person in each of those browsers, up to four in Chrome. On a 12 Mbit/s line, offline, with answers lost, buttons pressed twice, the web app restarted, a line gone dead. Every message arrived once |
 | Failures | Website, database, web app and the whole server restarted in the middle of a film or an intermission |
 | TVs | Only a pretend one, inside a browser |
 | VPN | A stand-in for Mullvad and IVPN, with packet counters. The tunnel was cut and its service killed during downloads. Nothing left outside it |

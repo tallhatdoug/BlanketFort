@@ -28,7 +28,7 @@ jobs:
       - name: Let the virtual machine use the processor directly
         run: sudo chmod 666 /dev/kvm || true
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils genisoimage
-      - run: node --test tests/sync.test.mjs
+      - run: node --test tests/*.mjs
       - name: From an empty server to a film
         run: tests/server/run.sh ${{ matrix.system }} 2>&1 | tee result.txt; exit "${PIPESTATUS[0]}"
       - name: The end of it, on the summary page

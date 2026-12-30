@@ -37,7 +37,7 @@ class Person:
 
     def get(self, method, path, body=None):
         status, data = self.ask(method, path, body)
-        assert status == 200, f"{self.name} {method} {path}: {status} {data}"
+        assert status in (200, 204), f"{self.name} {method} {path}: {status} {data}"
         return data
 
 
@@ -88,10 +88,14 @@ for method, path, body, least in ASKED:
         if (status not in (401, 403)) != may:
             wrong += 1
             print(f"WRONG: {person.name} {method} {path} {body}: {status}")
-# Not even the host, from another website. And whoever is thrown out keeps nothing.
+# Not even the host, from another website. The address that a page reads a room from says who is
+# asking, so it needs no cookie. It is no good for anything else. Whoever is thrown out keeps nothing.
 wrong += host.ask("POST", "/api/public", {"on": True}, "https://elsewhere.example")[0] != 403
+reads = cohost.get("GET", ROOM)["reads"]
+wrong += [stranger.ask("GET", reads + what)[0] for what in ("", "/film", "/films", "/link")] != [200, 200, 200, 404]
+wrong += stranger.ask("POST", reads + "/control", {"do": "pause"})[0] != 404
 host.get("POST", seat[cohost], {"do": "remove"})
-wrong += any(cohost.ask("GET", path)[0] not in (401, 403) for path in (ROOM, "/api/queue", "/api/library"))
+wrong += any(cohost.ask("GET", path)[0] not in (401, 403) for path in (ROOM, "/api/queue", "/api/library", reads + "/film"))
 for one in host.get("GET", "/api/rooms")["rooms"]:
     host.get("POST", f"/api/rooms/{one['id']}/close")
 print(f"{len(ASKED) * len(everyone)} requests, {wrong} answered wrongly")

@@ -1,7 +1,7 @@
 // Shared helpers. Written in 2018-era JavaScript so browsers built into older TVs can run it.
 
-export async function api(method, path, body) {
-  const options = { method, credentials: "same-origin", headers: {} };
+export async function api(method, path, body, credentials) {
+  const options = { method, credentials: credentials || "same-origin", headers: {} };
   if (body instanceof Blob) {
     options.headers["Content-Type"] = "application/x-bittorrent";
     options.body = body;
@@ -15,6 +15,7 @@ export async function api(method, path, body) {
   } catch (offline) {
     throw new Error("The server did not answer. Check your connection and try again.");
   }
+  if (response.status === 204) return data;
   try { data = await response.json(); } catch (notJson) { /* nginx error pages are not JSON */ }
   if (!response.ok) {
     const problem = new Error(data.error || (response.status === 429
@@ -25,6 +26,22 @@ export async function api(method, path, body) {
   }
   return data;
 }
+
+// The same without the cookie, for what must not wait behind a film. live.js explains why.
+export const read = (path) => api("GET", path, null, "omit");
+
+// Lets a button or form do one thing at a time, however often it is pressed.
+export function once(work) {
+  let busy = false;
+  return async (...given) => {
+    if (busy) return;
+    busy = true;
+    try { await work(...given); } finally { busy = false; }
+  };
+}
+
+// Goes to another page. What asked for that stays busy meanwhile.
+export function go(address) { location.href = address; return new Promise(() => {}); }
 
 // el("button.do", {onclick: f}, "Play") builds elements without ever parsing HTML text.
 export function el(kind, props, ...children) {
@@ -52,14 +69,18 @@ const kept = new WeakMap();
 export function keep(list, rows) {
   const before = kept.get(list) || new Map();
   const now = new Map();
-  rows.forEach((row, place) => {
+  for (const row of rows) {
     let entry = before.get(row.key);
     if (!entry || entry.looks !== row.looks) entry = { looks: row.looks, node: row.build() };
     if (row.update) row.update(entry.node);
     now.set(row.key, entry);
-    if (list.children[place] !== entry.node) list.insertBefore(entry.node, list.children[place] || null);
+  }
+  before.forEach((entry, key) => { if (!now.has(key) || now.get(key).node !== entry.node) entry.node.remove(); });
+  let place = list.firstChild;
+  now.forEach((entry) => {
+    if (entry.node === place) place = place.nextSibling; else list.insertBefore(entry.node, place);
   });
-  while (list.children.length > rows.length) list.lastChild.remove();
+  while (place) { const next = place.nextSibling; place.remove(); place = next; }
   kept.set(list, now);
 }
 

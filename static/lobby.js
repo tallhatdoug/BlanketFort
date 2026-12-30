@@ -1,6 +1,6 @@
 // The front of house: codes, the library, downloads, rooms and sharing.
 
-import { api, bytes, copy, el, fill, keep, put, roleName, runtime, sure, trackName } from "/static/common.js";
+import { api, bytes, copy, el, fill, go, keep, once, put, roleName, runtime, sure, trackName } from "/static/common.js";
 import { createPicker } from "/static/picker.js";
 import { anyOf, createShelf, matches, nameOf } from "/static/shelf.js";
 
@@ -16,12 +16,18 @@ function complain(problem) {
   say.hidden = !problem;
 }
 
-// Runs an action from a button, and shows what went wrong if it did.
+// Does something, and shows what went wrong if it did.
+async function attempt(work, event) {
+  complain(null);
+  try { await work(event); } catch (problem) { complain(problem); }
+}
+
+// The same for a button. Pressed again before it is done, it does nothing.
 function act(work) {
-  return async (event) => {
+  const run = once((event) => attempt(work, event));
+  return (event) => {
     if (event && event.preventDefault) event.preventDefault();
-    complain(null);
-    try { await work(event); } catch (problem) { complain(problem); }
+    return run(event);
   };
 }
 
@@ -50,19 +56,18 @@ function door(code) {
     field.setSelectionRange(field.value.length, field.value.length);
   };
   field.oninput = hide;
-  const enter = async (event) => {
-    if (event) event.preventDefault();
+  const enter = once(async () => {
     wrong.textContent = "";
     try {
       const got = await api("POST", "/api/enter", { code: field.value });
-      if (got.room) location.href = "/room#" + got.code;
+      if (got.room) await go("/room#" + got.code);
       else if (got.joined === false) welcome(field.value);
       else location.reload();
     } catch (problem) { wrong.textContent = problem.message; }
-  };
+  });
   fill(main, el("div.door", {},
     el("h1.letters", {}, "Paste your code"),
-    el("form.field", { onsubmit: enter },
+    el("form.field", { onsubmit: (event) => { event.preventDefault(); enter(); } },
       el("label", { for: "code" }, "From your invitation, or from the end of setup if this is your server"), field,
       el("button.do", { type: "submit" }, "Enter"), wrong)));
   if (code) enter(); else field.focus();
@@ -71,16 +76,17 @@ function door(code) {
 function welcome(code) {
   const wrong = el("p.wrong", { role: "alert" });
   const name = el("input", { type: "text", id: "name", maxLength: 24, autocomplete: "nickname" });
+  const enter = once(async () => {
+    if (!name.value.trim()) { wrong.textContent = "Type a name first."; return; }
+    try {
+      await api("POST", "/api/enter", { code, name: name.value });
+      location.reload();
+    } catch (problem) { wrong.textContent = problem.message; }
+  });
   fill(main, el("div.door", {},
     el("h1.letters", {}, "You’re invited as a co-host"),
-    el("form.field", { onsubmit: async (event) => {
-      event.preventDefault();
-      if (!name.value.trim()) { wrong.textContent = "Type a name first."; return; }
-      try {
-        await api("POST", "/api/enter", { code, name: name.value });
-        location.reload();
-      } catch (problem) { wrong.textContent = problem.message; }
-    } }, el("label", { for: "name" }, "Your name, as others will see it"), name,
+    el("form.field", { onsubmit: (event) => { event.preventDefault(); enter(); } },
+      el("label", { for: "name" }, "Your name, as others will see it"), name,
     el("p.hint", {}, "You can add and remove titles and open rooms from this browser."),
     el("button.do", { type: "submit" }, "Go in"), wrong)));
   name.focus();
@@ -113,8 +119,7 @@ function details(film) {
     await copy(link, location.origin + made.path);
   });
   const room = el("button.also", { type: "button", onclick: act(async () => {
-    const made = await api("POST", "/api/rooms", { media: film.id });
-    location.href = "/room#" + made.code;
+    await go("/room#" + (await api("POST", "/api/rooms", { media: film.id })).code);
   }) }, "Watch together");
   const names = film.subs.map(trackName).join(", ");
   const subs = !names ? "" : names === "Subtitles" ? " With subtitles." : " Subtitles: " + names + ".";
@@ -290,7 +295,7 @@ const roomsArea = el("section.rooms", { hidden: true },
     el("div", {}, el("h2", {}, "Watch together"),
       el("p", {}, "One link for everyone, with a chat beside the picture. Pick what to watch, or let them vote.")),
     el("button.do", { type: "button", onclick: act(async () => {
-      location.href = "/room#" + (await api("POST", "/api/rooms", {})).code;
+      await go("/room#" + (await api("POST", "/api/rooms", {})).code);
     }) }, "Open a room")), roomsList);
 
 function redrawRooms() {
@@ -361,14 +366,19 @@ function showFacts(queue) {
   ].filter(Boolean));
 }
 
+let latest = 0;                  // goes up with every refresh. What an older one brings is out of date
+let lost = false;                // the last one failed
 async function refresh() {
   clearTimeout(timer);
+  const mine = ++latest;
   const wanted = [api("GET", "/api/library")];
   if (inCharge()) wanted.push(api("GET", "/api/queue"), api("GET", "/api/rooms"));
   if (me.role === "host") wanted.push(api("GET", "/api/sharing"));
   let busy = false;
   try {
     const got = await Promise.all(wanted);
+    if (mine !== latest) return;
+    if (lost) { lost = false; complain(null); }
     shown.films = got[0].films;
     if (inCharge()) {
       shown.queue = got[1];
@@ -381,9 +391,11 @@ async function refresh() {
     redraw();
   } catch (problem) {
     if (problem.status === 401) return location.reload();
+    if (mine !== latest) return;
+    lost = true;
     complain(problem);
   }
-  timer = setTimeout(refresh, busy ? 2000 : 12000);
+  timer = setTimeout(refresh, busy || lost ? 2000 : 12000);
 }
 
 async function guest() {
@@ -395,32 +407,43 @@ async function guest() {
 async function crew() {
   const link = el("input", { type: "text", id: "link", autocomplete: "off", spellcheck: false,
     placeholder: "magnet:? or https://….torrent" });
-  const add = act(async (event) => {
-    if (!link.value.trim()) return;
-    await api("POST", "/api/torrents", { link: link.value });
-    link.value = "";
+  const add = async () => {
+    const wanted = link.value.trim();
+    if (!wanted) return;
+    link.value = "";                         // ready for the next one
+    try { await api("POST", "/api/torrents", { link: wanted }); } catch (problem) {
+      if (!link.value) link.value = wanted;
+      throw problem;
+    }
     await refresh();
-  });
-  const addFile = async (file) => { await api("POST", "/api/torrents", file); await refresh(); };
-  const picker = el("input", { type: "file", accept: ".torrent,application/x-bittorrent",
-    onchange: act(async () => { await addFile(picker.files[0]); picker.value = ""; }) });
+  };
+  const addFiles = async (files) => {
+    for (const file of Array.from(files)) await api("POST", "/api/torrents", file);
+    await refresh();
+  };
+  const picker = el("input", { type: "file", multiple: true, accept: ".torrent,application/x-bittorrent",
+    onchange: act(async () => { await addFiles(picker.files); picker.value = ""; }) });
   fill(main,
     el("section.add", {},
-      el("form", { onsubmit: add }, link, el("button.do", { type: "submit" }, "Add")),
-      el("label", {}, picker, el("span.also", {}, "Choose a .torrent file"), "or drop one anywhere on this page")),
+      el("form", { onsubmit: (event) => { event.preventDefault(); attempt(add); } }, link, el("button.do", { type: "submit" }, "Add")),
+      el("label", {}, picker, el("span.also", {}, "Choose .torrent files"), "or drop them anywhere on this page")),
     roomsArea, el("div.find", {}, find), board, sharingArea);
   link.setAttribute("aria-label", "Magnet link or .torrent address");
 
   document.addEventListener("dragover", (event) => { event.preventDefault(); document.body.classList.add("dropping"); });
   document.addEventListener("dragleave", () => document.body.classList.remove("dropping"));
-  document.addEventListener("drop", act(async (event) => {
+  document.addEventListener("drop", (event) => {
+    event.preventDefault();
     document.body.classList.remove("dropping");
-    const file = event.dataTransfer.files[0];
+    const files = Array.from(event.dataTransfer.files);
     const dropped = event.dataTransfer.getData("text/plain");
-    if (file) await addFile(file);
-    else if (dropped) { await api("POST", "/api/torrents", { link: dropped }); await refresh(); }
-  }));
+    attempt(async () => {
+      if (files.length) await addFiles(files);
+      else if (dropped) { await api("POST", "/api/torrents", { link: dropped }); await refresh(); }
+    });
+  });
   await refresh();
 }
 
+window.addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });      // back with the Back button
 start().catch(complain);

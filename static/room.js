@@ -1,23 +1,27 @@
 // Watching together. The server says where the film is; this page keeps the video there.
 
-import { addTracks, api, clockTime, copy, el, fill, memory, put, roleName, sure, trackName } from "/static/common.js";
+import { addTracks, api, clockTime, copy, el, fill, memory, once, put, read, roleName, sure, trackName } from "/static/common.js";
 import { createBallot } from "/static/ballot.js";
 import { createChat } from "/static/chat.js";
 import { createInterval } from "/static/interval.js";
+import { createLive } from "/static/live.js";
+import { createTurn } from "/static/onetab.js";
 import { above, createPeople, personButtons } from "/static/people.js";
-import { Clock, correction, momentAt } from "/static/sync.js";
+import { Clock, Pace, momentAt } from "/static/sync.js";
 import { createTV } from "/static/tv.js";
 import { createUpNext } from "/static/upnext.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
 const hall = $("hall");
-const clock = new Clock(async () => (await api("GET", "/api/time")).now);
+const clock = new Clock(async () => (await read("/api/time")).now);
 const narrow = window.matchMedia("(max-width: 620px), (max-width: 1000px) and (orientation: portrait)");
 
 let code = location.hash.slice(1);
 let seated = false;     // came back through a link that has changed since, so there is no name to give
-let room = null;        // {id, name, you, role, code}
+let room = null;        // {id, name, you, role, code, reads}. The last is where to read what goes on
+let tab = 0;            // this tab's number there
+let joined = 0;         // when someone pressed Join here
 let state = null;       // {media, duration, playing, pos, at, breaks, plan, rest, follow, upcoming, starts} from the server
 let interval = false;   // an intermission is on
 let vote = { open: false };
@@ -27,13 +31,16 @@ let ended = 0;          // when that was noticed
 let answered = false;   // and whether the server has said what follows
 let everyone = [];      // who is here
 let loaded = null;      // id of the film in the video element
-let nudging = false;
+const pace = new Pace();
 const cost = { near: 0.08, far: 0.3, tv: 1.5 };   // seconds lost by jumping within what is loaded,
                                         // beyond it, or on a TV. Learned as this device goes along
 let jumped = 0;         // when it last jumped, where to, and which kind
 let jumpedTo = null;
 let kind = "near";
 let changed = 0;        // when the host last did something
+let wasAt = 0;          // where the video was a moment ago
+let starved = false;    // it stands still until more of it arrives. Asking the browser is not enough:
+                        // WebKit on Linux says so of a big file even while it plays
 let stuckSince = 0;
 let told = "ok";
 let blocked = false;    // the browser wants a tap before it plays sound
@@ -65,16 +72,17 @@ async function arrive() {
   $("join").hidden = false;
   $("name").value = found.you || memory.get("name");
   if (!$("name").value) $("name").focus();
+  setClock().catch(() => {});          // while they type
 }
 
-$("join").addEventListener("submit", async (event) => {
-  event.preventDefault();
+async function setClock() { for (let i = 0; i < 5; i++) await clock.sample(); }
+
+const join = once(async () => {
   $("wrong").textContent = "";
-  // This tap is what lets the browser play sound later, so touch the video while it counts.
-  video.play().catch(() => {});
-  video.pause();
   const name = $("name").value.trim();
   if (!seated && !name) { $("wrong").textContent = "Type a name first."; return; }
+  $("enter").disabled = true;
+  $("enter").textContent = "Joining…";
   try {
     if (!seated) {
       await api("POST", "/api/enter", { code, name });
@@ -82,24 +90,53 @@ $("join").addEventListener("submit", async (event) => {
       memory.set("room-" + code, room.id);
     }
     room = await api("GET", "/api/rooms/" + room.id);
-    for (let i = 0; i < 5; i++) await clock.sample();
-  } catch (problem) { $("wrong").textContent = problem.message; return; }
+    clock.forget(60000);
+    if (!clock.ready) await clock.sample();
+  } catch (problem) {
+    $("wrong").textContent = problem.message;
+    $("enter").disabled = false;
+    $("enter").textContent = "Join room";
+    return;
+  }
   document.body.className = "dark";
   $("frame").hidden = $("door").hidden = true;
   hall.hidden = false;
+  joined = performance.now();
   showRoom();
-  listen();
+  live.listen();
+  setClock().catch(() => {});
   setInterval(follow, 250);
   setInterval(() => clock.sample().catch(() => {}), 20000);
   setInterval(() => { if (choosing()) freshFilms(); }, 20000);
 });
 
+$("join").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!hall.hidden) return;
+  // This tap is what lets the browser play sound later, so touch the video while it counts.
+  video.play().catch(() => {});
+  video.pause();
+  join();
+});
+
 // Hearing from the server
 
-function listen() {
-  const events = new EventSource("/api/rooms/" + room.id + "/events");
-  const on = (kind, react) => events.addEventListener(kind, (event) => react(JSON.parse(event.data)));
-  on("state", async (fresh) => {
+// The address where this page reads is good for a day or so, and only for who this browser was then.
+async function renew() {
+  room = await api("GET", path(""));
+  showRoom();
+}
+
+async function look(what) {
+  try { return await read(room.reads + what); } catch (problem) {
+    if (problem.status !== 403) throw problem;
+    await renew();
+    return read(room.reads + what);
+  }
+}
+
+const live = createLive(() => room.reads + "/events", {
+  async state(fresh) {
     const first = !state;
     state = fresh;
     changed = performance.now();
@@ -112,65 +149,90 @@ function listen() {
     follow();
     arrange();
     if (first && narrow.matches && !state.media && mayChoose()) open("films");
-  });
-  on("roster", (people) => {
+  },
+  roster(people) {
     everyone = people;
     $("peopleTab").textContent = "People " + people.length;
     showPeople(people, room);
-  });
-  on("you", async (you) => {
+  },
+  async you(you) {
+    if (you.tab !== tab) { tab = you.tab; told = "ok"; }        // a new connection, about which nothing was told yet
     if (you.role === room.role) return;
     const before = room.role;
-    room = await api("GET", "/api/rooms/" + room.id);
+    room = await look("");
     showRoom();
     const now = { mod: "You’re a moderator now. You can play, pause, pick what’s on and remove guests.",
       cohost: "You’re a co-host now. You can also add and remove titles and open rooms, in the library." }[room.role];
     chat.note(now || "You’re no longer a " + roleName[before].toLowerCase() + ".",
       room.role === "cohost" && el("a.also", { href: "/", target: "_blank" }, "Go there"));
-  });
-  on("vote", (fresh) => {
+  },
+  vote(fresh) {
     const opened = fresh.open && !vote.open;
     vote = fresh;
     if (opened) callToVote();
-    if (!vote.open && voteNote) voteNote.remove();
+    if (!vote.open) voteOver();
     arrange();
-  });
-  on("chat", (messages) => chat.reset(messages));
-  on("said", (message) => {
-    chat.add(message);
-    if (message.by !== room.you && !(shown === "chat" && sideOpen())) { unread += 1; showTabs(); }
-  });
-  on("unsaid", (ids) => chat.remove(ids));
-  on("link", (fresh) => {
+  },
+  chat(messages) { chat.reset(messages); },
+  said(message) {
+    if (chat.add(message) && message.by !== room.you && !(shown === "chat" && sideOpen())) { unread += 1; showTabs(); }
+  },
+  unsaid(ids) { chat.remove(ids); },
+  link(fresh) {
     room.code = code = fresh.code;
     memory.set("room-" + code, room.id);
     history.replaceState(null, "", "/room#" + code);
     showRoom();
-  });
-  on("ended", (end) => {
-    over = true;
-    events.close();
-    video.pause();
-    hall.className = "hall over";
-    notice(end.reason === "removed" ? "You were removed from this room" : "The host closed this room");
-  });
-  events.onerror = () => { if (!over && events.readyState === EventSource.CLOSED) setTimeout(listen, 3000); };
+  },
+  ended(end) { finish(end.reason === "removed" ? "You were removed from this room" : "The host closed this room"); },
+}, async () => {
+  try { await renew(); } catch (problem) {
+    if (problem.status === 404) finish("This room has closed");
+    else if (problem.status === 401 || problem.status === 403) finish("You’re not in this room any more");
+    else throw problem;
+  }
+});
+
+function finish(words) {
+  over = true;
+  live.end();
+  video.pause();
+  turn.give();
+  hall.className = "hall over";
+  notice(words);
+}
+
+// The film
+
+const turn = createTurn(video, {
+  lose() { unload(); tell(); },
+  win() { load(loaded); },
+});
+
+function unload() {
+  video.removeAttribute("src");
+  video.load();
 }
 
 async function load(media) {
+  const wanted = performance.now() - joined < 5000;       // or else it just happens to begin
   loaded = media;
-  nudging = false;
+  pace.reset();
   if (!media) {
-    video.removeAttribute("src");
-    video.load();
+    unload();
+    turn.give();
     showFilm(null);
     return;
   }
-  const film = (await api("GET", "/api/rooms/" + room.id + "/film")).film;
-  if (loaded !== media || !film) return;
+  let film = null;
+  try { film = (await look("/film")).film; } catch (problem) {
+    setTimeout(() => { if (loaded === media && !over) load(media); }, 2000);
+    return;
+  }
+  if (loaded !== media || !film || over) return;
   addTracks(video, media, film.subs);
   video.poster = "/media/" + media + "/poster.jpg";
-  video.src = film.src;
+  if (turn.ask(wanted)) video.src = film.src; else unload();
   showFilm(film);
 }
 
@@ -186,7 +248,7 @@ video.addEventListener("playing", () => { failures = 0; });
 // A TV says where it is only about once a second, and takes a while over every jump. So with a TV,
 // being roughly right is good enough, and trying to be exact would make it stutter.
 const tv = createTV(video, $("tv"), {
-  changed: () => { video.playbackRate = 1; nudging = false; jumpedTo = null; jumped = performance.now(); },
+  changed: () => { normalSpeed(); jumpedTo = null; jumped = performance.now(); },
   none: () => trouble(new Error("No TV was found on this network.")),
 });
 const drifted = (gap, slack) => (tv.on ? Math.abs(gap) > 3 && (changed > jumped || performance.now() - jumped > 8000)
@@ -221,6 +283,9 @@ function learnFromJump() {
   jumpedTo = null;
 }
 
+function setSpeed(rate) { if (Math.abs(video.playbackRate - rate) > 0.001) video.playbackRate = rate; }
+function normalSpeed() { pace.reset(); setSpeed(1); }
+
 function start() {
   const attempt = video.play();
   if (attempt) attempt.then(() => { blocked = false; }, (refusal) => { blocked = refusal.name === "NotAllowedError"; });
@@ -231,6 +296,8 @@ function follow() {
   const now = clock.now();
   const moment = momentAt(state, now);
   const target = moment.pos;
+  starved = video.readyState < 3 && video.currentTime === wasAt;
+  wasAt = video.currentTime;
   if (interval !== moment.left > 0) { interval = moment.left > 0; changed = performance.now(); }
   const soon = moment.left || (moment.next ? moment.next.in : 0);
   if (soon > 0 && soon < 0.26) setTimeout(follow, soon * 1000 + 1);       // on the dot, on every screen
@@ -243,11 +310,12 @@ function follow() {
   if (state.starts) answered = true;
   const done = ended > 0 && (!state.upcoming || answered || performance.now() - ended > 1500);
   if (done !== finished) { finished = done; arrange(); }
+  if (turn.waiting) return tell();
   if (!state.media || video.readyState === 0) return;
 
   if (!state.playing || interval || target >= state.duration) {
     if (!video.paused) video.pause();
-    video.playbackRate = 1;
+    normalSpeed();
     jumpedTo = null;
     if (!video.seeking && drifted(video.currentTime - target, 0.05)) jump(target);
     return tell();
@@ -264,16 +332,15 @@ function follow() {
   }
   if (video.paused && !blocked) start();
   tell();
-  if (video.seeking || video.readyState < 3) return;
+  if (video.seeking || starved) return;
   learnFromJump();
   if (tv.on) {
     if (drifted(video.currentTime - target)) catchUp(target);
     return;
   }
-  const fix = correction(video.currentTime - target, nudging, performance.now() - changed < 6000);
-  nudging = fix.nudging;
-  if (video.playbackRate !== fix.rate) video.playbackRate = fix.rate;
-  if (fix.seek && performance.now() - jumped > 1000) catchUp(target);
+  const tooFar = pace.tooFar(video.currentTime - target, performance.now() / 1000, performance.now() - changed < 6000);
+  setSpeed(pace.rate);
+  if (tooFar && performance.now() - jumped > 1000) catchUp(target);
 }
 
 function tell() {
@@ -281,12 +348,9 @@ function tell() {
   if (interval || state.starts) notice("");
   else if (!state.media) notice(choosing() ? "" : "Waiting for the host to pick something");
   else if (finished) notice(choosing() ? "" : "The end");
-  else if (blocked && state.playing) {
-    if (!$("notice").querySelector("button")) {
-      fill($("notice"), el("button.do", { type: "button", onclick: () => { blocked = false; start(); } },
-        "Tap to join with sound"));
-    }
-  } else if (state.playing) notice("");
+  else if (turn.waiting) offer("Playing in another tab ", "Watch here", () => { turn.insist(); load(loaded); });
+  else if (blocked && state.playing) offer("", "Tap to join with sound", () => { blocked = false; start(); });
+  else if (state.playing) notice("");
   else if (state.pos > 0.5) notice("Paused");
   else notice(canControl() ? "Press play when everyone is here" : "Starting soon");
 }
@@ -295,16 +359,20 @@ function notice(words) {
   if ($("notice").textContent !== words) $("notice").textContent = words;
 }
 
+function offer(words, button, action) {
+  if ($("notice").textContent !== words + button) fill($("notice"), words, el("button.do", { type: "button", onclick: action }, button));
+}
+
 // Lets the host see who is stuck, without waiting for them to say so.
 function report() {
   const running = state.playing && !interval;
-  const stuck = running && state.media && !video.paused && video.readyState < 3;
+  const stuck = running && state.media && !video.paused && starved;
   if (!stuck) stuckSince = 0; else if (!stuckSince) stuckSince = performance.now();
-  const condition = document.hidden && video.paused && running ? "away"
+  const condition = turn.waiting || (document.hidden && video.paused && running) ? "away"
     : stuckSince && performance.now() - stuckSince > 1000 ? "buffering" : "ok";
-  if (condition === told) return;
+  if (condition === told || !tab) return;
   told = condition;
-  api("POST", "/api/rooms/" + room.id + "/condition", { condition }).catch(() => { told = ""; });
+  api("POST", path("/condition"), { condition, tab }).catch(() => { told = ""; });
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -318,10 +386,12 @@ const control = (action) => telling(api("POST", path("/control"), action));
 const here = () => momentAt(state, clock.now()).pos;
 const toggle = () => { blocked = false; control({ do: state.playing && !interval ? "pause" : "play" }); };
 $("play").onclick = $("resume").onclick = toggle;
-$("upNow").onclick = () => control({ do: "next" });
+// Says which one, so that pressing twice, or two people at once, do not skip one.
+const playNext = () => control({ do: "next", media: state.upcoming && state.upcoming.id });
+$("upNow").onclick = playNext;
 $("upStay").onclick = () => control({ do: "stay" });
 $("upVote").onclick = () => open("films");
-sure($("skip"), "Skip the rest?", () => control({ do: "next" }));
+sure($("skip"), "Skip the rest?", playNext);
 $("back").onclick = () => control({ do: "seek", to: here() - 10 });
 $("ahead").onclick = () => control({ do: "seek", to: here() + 10 });
 $("seek").oninput = () => { dragging = true; showTime(Number($("seek").value)); };
@@ -373,7 +443,7 @@ const intermission = createInterval(
     strip: $("next"), words: $("nextWords"), cancel: $("cancel"),
     open: $("breaks"), form: $("plan"), length: $("rest"), buttons: Array.from($("plan").querySelectorAll("button")) },
   {
-    say: (words) => chat.note(words).classList.add("call"),
+    say: (words) => chat.note(words, null, "call"),
     act: (when, minutes) => telling(api("POST", path("/break"), { when, minutes }).then((fresh) => {
       if ((when === "half" || when === "hour") && !fresh.breaks.length) {
         chat.note(fresh.media ? "There is none left to come in this one. It counts from the next one on."
@@ -432,10 +502,11 @@ const changePerson = (id, what) => telling(api("POST", path("/members/" + id), {
 
 const showPeople = createPeople($("people"), changePerson);
 
-const chat = createChat(
-  { lines: $("lines"), newer: $("newer"), form: $("say"), words: $("words"), unsent: $("unsent") },
-  (words) => api("POST", path("/chat"), { say: words }),
-  (message) => {
+const chat = createChat({ lines: $("lines"), newer: $("newer"), form: $("say"), words: $("words"), unsent: $("unsent") }, {
+  me: () => everyone.find((one) => one.id === room.you) || { name: memory.get("name"), role: room.role, tint: 0 },
+  send: (say, key) => api("POST", path("/chat"), { say, key }),
+  missing: () => live.listen(),
+  actions: (message) => {
     const mine = message.by === room.you;
     const person = everyone.find((one) => one.id === message.by) || { id: message.by, name: message.name, role: message.role };
     const buttons = mine ? [] : personButtons(room.role, person, changePerson);
@@ -444,7 +515,8 @@ const chat = createChat(
         onclick: () => telling(api("POST", path("/unsay"), { line: message.id })) }, "Delete message"));
     }
     return buttons;
-  });
+  },
+});
 
 // Choosing what to watch. With nothing on, the list takes the empty stage. While something runs,
 // and on small screens, it is a tab beside the chat.
@@ -459,12 +531,12 @@ const ballot = createBallot($("ballot"),
     vote: (film) => telling(api("POST", path("/vote"), { film }).then((fresh) => { vote = fresh; ballot.draw(); })),
     poll: (wanted) => telling(api("POST", path("/poll"), { open: wanted })),
     show: (film) => control({ do: "load", media: film }),
-    next: () => control({ do: "next" }),
+    next: playNext,
     follow: (how) => control({ do: "follow", how }),
   });
 
 function freshFilms() {
-  if (mayChoose()) telling(api("GET", path("/films")).then((got) => ballot.set(got.films)));
+  if (mayChoose()) telling(look("/films").then((got) => ballot.set(got.films)));
 }
 
 function arrange() {
@@ -487,11 +559,12 @@ function arrange() {
 }
 narrow.addListener(arrange);
 
-let voteNote = null;
+let voteOver = () => {};        // takes away the word about it
 function callToVote() {
   if (narrow.matches && resting() && !$("words").value) open("films");
   const button = el("button.also", { type: "button", onclick: () => open("films") }, "Vote");
-  voteNote = chat.note("There’s a vote on what to watch" + (resting() ? "." : " next."), resting() && !narrow.matches ? null : button);
+  voteOver();
+  voteOver = chat.note("There’s a vote on what to watch" + (resting() ? "." : " next."), resting() && !narrow.matches ? null : button);
 }
 
 // A phone's keyboard covers the lower half of the page. This keeps the film and the last few
@@ -549,7 +622,7 @@ function showRoom() {
     isCrew() && sure(el("button.also", { type: "button" }, "Change the link"), "The old link stops working. Change it?",
       () => telling(api("POST", path("/link")).then(() => chat.note("The link has changed. People already here can stay.")))),
     isCrew() && sure(el("button.also.grave", { type: "button" }, "Close room"), "Close it for everyone?",
-      () => api("POST", path("/close")).then(() => { location.href = "/"; })));
+      () => telling(api("POST", path("/close")).then(() => { location.href = "/"; }))));
   chat.redraw();
   showPeople(everyone, room);
   arrange();
@@ -559,4 +632,4 @@ arrive().catch((problem) => {
   $("welcome").textContent = "That link didn’t work";
   $("wrong").textContent = problem.message;
 });
-window.addEventListener("hashchange", () => { if (location.hash.slice(1) !== code) location.reload(); });
+window.addEventListener("hashchange", () => { if (location.hash.slice(1) !== code) location.reload(); });     // another room's link

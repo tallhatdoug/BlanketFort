@@ -34,7 +34,8 @@ async def create_room(app, req, who):
 async def room_info(app, req, who, room):
     member = await app.member(who, room)
     live = await app.room(room)
-    info = {"id": room, "name": live.name or UNNAMED, "you": member["id"], "role": member["role"]}
+    info = {"id": room, "name": live.name or UNNAMED, "you": member["id"], "role": member["role"],
+            "reads": who.token and app.seat_address(who, room)}
     if member["role"] != "viewer":
         info.update(await app.one("SELECT code FROM rooms WHERE id = %s", room))
     return info
@@ -63,7 +64,7 @@ async def room_film(app, req, who, room):
 async def room_events(app, req, who, room):
     member = await app.member(who, room)
     live = await app.room(room)
-    stream = live.join(member)
+    stream = live.join(member, who.token)
     if stream is None:
         raise Reject(503, "This room is full.")
     live.came_from(member["id"], auth.network_of(req.ip))
@@ -76,6 +77,8 @@ async def room_control(app, req, who, room):
     data, live, now = req.json(), await app.room(room), rooms.now_ms()
     action = data.get("do")
     if action == "next" or (action == "play" and live.starts):
+        if data.get("media") and data["media"] != (live.upcoming and live.upcoming["id"]):
+            return live.state()                 # pressed twice, or by two people. It is on already
         if not live.upcoming:
             raise Reject(409, "Nothing comes after this.")
         await app.go_on(live)
@@ -124,11 +127,10 @@ async def room_break(app, req, who, room):
 
 @route("POST", "/api/rooms/{room}/condition")
 async def room_condition(app, req, who, room):
-    member = await app.member(who, room)
-    condition = req.json().get("condition")
-    if condition not in ("ok", "buffering", "away"):
+    member, data = await app.member(who, room), req.json()
+    if data.get("condition") not in rooms.CONDITIONS:
         raise Reject(400, "Unknown condition.")
-    (await app.room(room)).report(member["id"], condition)
+    (await app.room(room)).report(member["id"], data["condition"], data.get("tab"))
 
 
 @route("POST", "/api/rooms/{room}/poll")
@@ -162,19 +164,26 @@ async def room_vote(app, req, who, room):
 
 @route("POST", "/api/rooms/{room}/chat")
 async def room_chat(app, req, who, room):
-    member, live = await app.member(who, room), await app.room(room)
-    said = text(req.json().get("say"), 300)
+    """A page makes up a key for each message. When it hears nothing back it sends the same one again,
+    and the key tells that apart from someone who says the same thing twice."""
+    await app.member(who, room)
+    live, data = await app.room(room), req.json()
+    said, key = text(data.get("say"), 300), text(data.get("key"), 40) or None
     if not said:
         raise Reject(400, "Type something first.")
-    if not live.may_talk(member["id"]):
-        raise Reject(429, "Too fast. Wait a moment, then send it again.")
-    line = {"by": member["id"], "name": member["name"], "role": member["role"], "said": said}
-    line["id"] = (await app.one(
-        "INSERT INTO chat (room_id, member, name, role, said) VALUES (%s, %s, %s, %s, %s) RETURNING id",
-        room, *line.values()))["id"]
-    if len(live.chat) == rooms.CHAT_KEPT:
-        await app.run("DELETE FROM chat WHERE room_id = %s AND id <= %s", room, live.chat[0]["id"])
-    live.say(line)
+    async with live.talking:
+        member = await app.member(who, room)            # who may have been removed while waiting for their turn
+        if key and any(line["by"] == member["id"] and line.get("key") == key for line in live.chat):
+            return
+        if not live.may_talk(member["id"]):
+            raise Reject(429, "Too fast. Wait a moment, then send it again.")
+        line = {"by": member["id"], "name": member["name"], "role": member["role"], "said": said, "key": key}
+        line["id"] = (await app.one(
+            "INSERT INTO chat (room_id, member, name, role, said, key) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            room, *line.values()))["id"]
+        if len(live.chat) == rooms.CHAT_KEPT:
+            await app.run("DELETE FROM chat WHERE room_id = %s AND id <= %s", room, live.chat[0]["id"])
+        live.say(line)
 
 
 # In a room, everyone looks after those below them: the host after co-hosts, they after moderators,
@@ -203,10 +212,11 @@ async def change_member(app, req, who, room, member):
     if theirs >= mine:
         raise Reject(403, "You cannot change that person.")
     if action == "remove":
-        await app.run("UPDATE members SET removed = true WHERE id = %s", member)
-        await app.run("DELETE FROM chat WHERE room_id = %s AND member = %s", room, member)
-        live.remove(member)
-        live.unsay(lambda line: line["by"] == member)
+        async with live.talking:
+            await app.run("UPDATE members SET removed = true WHERE id = %s", member)
+            await app.run("DELETE FROM chat WHERE room_id = %s AND member = %s", room, member)
+            live.remove(member)
+            live.unsay(lambda line: line["by"] == member)
         if them["cohost"]:                  # nobody who had to leave keeps the keys
             await app.set_cohost(them["session"], None)
         app.may_watch.clear()

@@ -22,6 +22,8 @@ SESSION_DAYS = 14
 UNNAMED = "Screening room"
 ROOM_CODE, INVITE_CODE, COHOST_CODE, HOST_CODE = 8, 12, 16, 20     # the length says what a code is for
 UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+SEATED = re.compile(rf"/as/(?P<seat>[0-9a-f]{{64}})/(?P<expires>\d{{10,11}})/(?P<signature>[\w-]{{24}})"
+                    rf"(?P<path>/api/rooms/(?P<room>{UUID})(?:/(?:events|films?))?)")
 ROUTES = []
 
 
@@ -128,6 +130,13 @@ class App:
                   "Secure; HttpOnly; SameSite=Strict")
         return Who(token, admin), {"Set-Cookie": header}
 
+    async def forget(self, token):
+        """Signed out, or signed in as someone else."""
+        await self.run("DELETE FROM sessions WHERE token = %s", token)
+        self.sessions.pop(token, None)
+        for room in self.live.values():
+            room.hang_up(lambda stream: stream.token == token)
+
     async def set_cohost(self, token, name):
         """Make someone a co-host under this name, or with no name, take that back."""
         await self.run("UPDATE sessions SET cohost = %s WHERE token = %s", name, token)
@@ -154,9 +163,23 @@ class App:
         no cookie to show, so who it is for is in the address. It works only as long as that
         person may watch, and stays the same for half a day, so that browsers reuse what they
         have loaded."""
-        seat, expires = who.token.hex() if who.token else "public", str((int(time.time()) // 43200 + 3) * 43200)
-        signature = auth.sign_link(self.settings["film_key"], f"{media}/{seat}", expires)
-        return f"/film/{media}/{seat}/{expires}/{signature}/video.mp4"
+        return f"/film/{media}/{self.signed(media, who.token.hex() if who.token else 'public')}/video.mp4"
+
+    def signed(self, thing, seat):
+        expires = str((int(time.time()) // 43200 + 3) * 43200)
+        return f"{seat}/{expires}/{auth.sign_link(self.settings['film_key'], f'{thing}/{seat}', expires)}"
+
+    def seat_address(self, who, room_id):
+        """Where someone's page reads what goes on in a room. It does that without the cookie,
+        because a browser puts everything that has one on the same connection as the film, and there
+        it can get stuck behind a film that is paused. So this address says who is asking, too."""
+        return f"/as/{self.signed('room ' + room_id, who.token.hex())}/api/rooms/{room_id}"
+
+    async def seated(self, address):
+        if not auth.link_is_good(self.settings["film_key"], f"room {address['room']}/{address['seat']}",
+                                 address["expires"], address["signature"]):
+            raise Reject(403, "This address has expired.")
+        return await self.session(bytes.fromhex(address["seat"]))
 
     async def member(self, who, room_id):
         """This person's place in a room, or a refusal."""
@@ -186,7 +209,7 @@ class App:
             raise Reject(404, "That room has closed.")
         playback = rooms.Playback(row["media_id"] and str(row["media_id"]), row["duration"],
                                   row["playing"], row["pos"], row["at_ms"], row["breaks"], row["quiet"])
-        chat = await self.all('SELECT id, member AS "by", name, role, said FROM chat WHERE room_id = %s '
+        chat = await self.all('SELECT id, member AS "by", name, role, said, key FROM chat WHERE room_id = %s '
                               "ORDER BY id DESC LIMIT %s", room_id, rooms.CHAT_KEPT)
         room = self.live.get(room_id)
         if not room:
@@ -290,9 +313,9 @@ class App:
 
     async def handle(self, req):
         method = "GET" if req.method == "HEAD" else req.method
-        found = None
+        found, seated = None, method == "GET" and SEATED.fullmatch(req.path)
         for wanted, regex, need, function in ROUTES:
-            match = regex.fullmatch(req.path)
+            match = regex.fullmatch(seated["path"] if seated else req.path)
             if match:
                 found = found or Reject(405, "That address does not accept this request.")
                 if wanted == method:
@@ -302,7 +325,7 @@ class App:
         if method != "GET" and not req.local_root and not (
                 req.fetch_site == "same-origin" or req.origin == f"https://{req.host}"):
             raise Reject(403, "That request came from another website.")
-        who = await self.identify(req)
+        who = await (self.seated(seated) if seated else self.identify(req))
         if need == "root" and not req.local_root:
             raise Reject(403, "Run this on the server with sudo.")
         if need == "host" and not who.admin:
@@ -317,7 +340,7 @@ class App:
             raise Reject(400, str(problem)) from None
         if isinstance(result, (Response, EventStream)):
             return result
-        return Response.json({} if result is None else result)
+        return Response.nothing() if result is None else Response.json(result)
 
 
 JOINERS = "\u200c\u200d"      # invisible, but some scripts and many emoji fall apart without them

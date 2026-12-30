@@ -13,7 +13,7 @@ import traceback
 
 MAX_HEAD = 16 * 1024
 MAX_BODY = 4 * 1024 * 1024
-KEEPALIVE_SECONDS = 15
+KEEPALIVE_SECONDS = 10
 
 REASONS = {200: "OK", 204: "No Content", 400: "Bad Request", 401: "Unauthorized",
            403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
@@ -64,6 +64,12 @@ class Response:
         merged.update(headers or {})
         return cls(status, json.dumps(data, separators=(",", ":"), default=str).encode(), merged)
 
+    @classmethod
+    def nothing(cls):
+        """All is well, and there is nothing to say. That fits in the head of an answer, so it gets
+        through even when a browser takes in no more data on this connection for now."""
+        return cls(204, b"", {"Cache-Control": "no-store"})
+
     def encode(self):
         head = [f"Status: {self.status} {REASONS.get(self.status, 'Status')}"]
         for name, value in self.headers.items():
@@ -71,7 +77,8 @@ class Response:
             if "\r" in value or "\n" in value:
                 raise ValueError("line break in a response header")
             head.append(f"{name}: {value}")
-        head.append(f"Content-Length: {len(self.body)}")
+        if self.status != 204:
+            head.append(f"Content-Length: {len(self.body)}")
         return "\r\n".join(head).encode() + b"\r\n\r\n" + self.body
 
 

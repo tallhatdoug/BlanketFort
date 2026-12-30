@@ -227,12 +227,12 @@ button.line:hover .letters { color: var(--red); }
 .stage { flex: 1; min-width: 0; position: relative; background: #000; display: flex; flex-direction: column; }
 .screen { flex: 1; min-height: 0; position: relative; }
 .screen video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
-.stage .notice {
+.screen .notice {
   position: absolute; left: 0; right: 0; top: 38%; text-align: center; padding: 0 20px;
   font: 44px/1.1 var(--board); text-transform: uppercase; color: #fff; pointer-events: none;
   text-shadow: 0 0 18px #000, 0 0 4px #000;
 }
-.stage .notice .do { pointer-events: auto; font: 600 19px/1.4 "Legible", sans-serif; text-shadow: none; }
+.screen .notice .do { pointer-events: auto; font: 600 19px/1.4 "Legible", sans-serif; text-shadow: none; text-transform: none; display: block; margin: 14px auto 0; }
 
 /* An intermission is one more line on the letterboard. Its rail runs out as the time does. */
 .interval {
@@ -321,6 +321,7 @@ button.line:hover .letters { color: var(--red); }
 .lines button.by:hover { text-decoration: underline; text-underline-offset: 3px; }
 .side small { font-size: 13.5px; color: #9fadb3; margin-right: 7px; }
 .lines small { margin-right: 3px; }
+.lines .unsent { opacity: .5; }                                 /* on its way */
 .lines .note { color: #9fadb3; font-size: 15px; }
 .lines .note.call { color: var(--aisle); font-size: 16px; }
 .lines .note .also { padding: 0; margin: 0; }
@@ -416,7 +417,7 @@ button.line:hover .letters { color: var(--red); }
   .interval .control { padding-top: 8px; }
   .interval .do { padding: 5px 14px; }
   .flash { top: 10px; font-size: 16px; padding: 5px 14px; }
-  .stage .notice { top: 20vw; font-size: 28px; }
+  .screen .notice { top: 20vw; font-size: 28px; }
   .desk { padding: 0 12px 4px; }
   .desk .keys > * { margin: 2px 14px 2px 0; }
   .desk .keys .clock { margin-right: auto; }

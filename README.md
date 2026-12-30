@@ -122,7 +122,7 @@ git clone https://github.com/tallhatdoug/BlanketFort && cd BlanketFort
 
 ```
 python3 -m unittest discover tests     some need ffmpeg and python3-psycopg
-node --test tests/sync.test.mjs
+node --test tests/*.mjs
 tests/server/run.sh debian13           empty virtual machine, from setup to a film
 ```
 

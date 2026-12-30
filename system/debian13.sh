@@ -49,7 +49,7 @@ if [ "$(dpkg-query -W -f '${db:Status-Status}' grub-pc 2>/dev/null)" = installed
     known=$(debconf-show grub-pc 2>/dev/null | sed -n 's/^[* ]*grub-pc\/install_devices: *//p' | tr -d ',')
     fine=${known:+1}
     for disk in $known; do [ -b "$disk" ] || fine=''; done
-    disk=$(lsblk -nspo NAME,TYPE -r "$(findmnt -no SOURCE /)" | awk '$2 == "disk" {print $1; exit}')
+    disk=$(lsblk -nspo NAME,TYPE -r "$(findmnt -no SOURCE /)" | awk '$2 == "disk" && !n++ {print $1}')
     if [ -z "$fine" ] && [ -n "$disk" ]; then
         echo "grub-pc grub-pc/install_devices multiselect $disk" | debconf-set-selections
     fi

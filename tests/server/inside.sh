@@ -1,6 +1,6 @@
 #!/bin/bash
 # The part of run.sh that happens on the new server, as root.
-set -euo pipefail
+set -euo pipefail         # no "| grep -q", see install.sh
 cd "$(dirname "$0")"
 
 say() { printf '\n== %s\n' "$*"; }
@@ -50,9 +50,9 @@ evening() {
     say "Two films and a show, from three torrents"
     for torrent in /srv/world/torrents/*; do timeout 600 fort add "$torrent" --wait | tr '\r' '\n' | tail -n 1; done
     fort list
-    fort list | grep -q '  The Long Day (1998)' || fail "the first film is missing"
-    fort list | grep -q '  Small Sky (2021)' || fail "the second film is missing"
-    fort list | grep -q 'Harbour Lights' || fail "the show is missing"
+    fort list | grep '  The Long Day (1998)' >/dev/null || fail "the first film is missing"
+    fort list | grep '  Small Sky (2021)' >/dev/null || fail "the second film is missing"
+    fort list | grep 'Harbour Lights' >/dev/null || fail "the show is missing"
     watch_them
 }
 
@@ -62,7 +62,7 @@ kept() {
     fort status
     fort list
     [ "$(fort list | grep -c '  The Long Day (1998)\|  Small Sky (2021)\|Harbour Lights, 3 episodes')" = 3 ] || fail "something is gone from the library"
-    fort list "harbour lights" | grep -q "Harbour Lights S01E03" || fail "the third episode kept the name that the earlier version gave it"
+    fort list "harbour lights" | grep "Harbour Lights S01E03" >/dev/null || fail "the third episode kept the name that the earlier version gave it"
     web -f -b /tmp/ana "$(cat /tmp/room)/film" | field film title || fail "Ana is no longer in her room"
     watch_them
 }
@@ -75,7 +75,7 @@ plays_on() {
     site=$(fort link "long day") site=${site%%/s/*}
     ask() { web -f -b /tmp/host -c /tmp/host -H "Origin: $site" -H 'Content-Type: application/json' -d "$2" "$site/api/$1"; }
     code=$(fort room "harbour lights" | grep -o '#[A-Z0-9]*' | tr -d '#')
-    ask enter "{\"code\": \"$(fort hostcode)\"}" | grep -q host || fail "the host code does not work"
+    ask enter "{\"code\": \"$(fort hostcode)\"}" | grep host >/dev/null || fail "the host code does not work"
     room=$(ask enter "{\"code\": \"$code\", \"name\": \"Kim\"}" | field room)
     reads=$(web -f -b /tmp/host "$site/api/rooms/$room" | field reads)
     web -N --max-time 90 "$site$reads/events" >/tmp/events 2>/dev/null &      # it needs an audience. That one shows no cookie
@@ -100,16 +100,16 @@ watch_them() {
     local link site room code
     say "Watching"
     link=$(fort link "long day") site=${link%%/s/*}
-    web -f -r 0-99 "$link" | grep -aq ftyp || fail "the stream link does not play"
+    web -f -r 0-99 "$link" | grep -a ftyp >/dev/null || fail "the stream link does not play"
     code=$(fort room "small sky" | grep -o '#[A-Z0-9]*' | tr -d '#')
     room=$(web -f -c /tmp/ana -H "Origin: $site" -H 'Content-Type: application/json' -d "{\"code\": \"$code\", \"name\": \"Ana\"}" "$site/api/enter" | field room)
     echo "$site/api/rooms/$room" >/tmp/room
     film=$(web -f -b /tmp/ana "$site/api/rooms/$room/film" | field film src)
     web -f -o /tmp/film.mp4 "$site$film"
     ffprobe -v error -show_entries stream=codec_name,pix_fmt -of csv=p=0 /tmp/film.mp4
-    ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/film.mp4 | grep -q h264 || fail "the film in the room is not H.264"
+    ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/film.mp4 | grep h264 >/dev/null || fail "the film in the room is not H.264"
     [ "$(web -o /dev/null -w '%{http_code}' "$site/api/library")" = 401 ] || fail "a stranger can see the library"
-    web -o /dev/null -w 'plain http: %{http_code} to %{redirect_url}\n' "http${site#https}/api/library" | tee /dev/stderr | grep -q "301 to https" || fail "plain http is not sent on to https"
+    web -o /dev/null -w 'plain http: %{http_code} to %{redirect_url}\n' "http${site#https}/api/library" | tee /dev/stderr | grep "301 to https" >/dev/null || fail "plain http is not sent on to https"
     echo "It plays."
 }
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs Blanketfort on this server. deploy.sh runs it, here or over SSH.
 # Running it again upgrades or repairs an existing install and keeps its library and settings.
-set -euo pipefail
+set -euo pipefail         # so no "| grep -q" here: it stops reading early, and that can count as a failure
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -41,7 +41,7 @@ step() { printf '%s\n' "$*"; printf '\n=== %s\n' "$*" >>"$LOG"; }
 quietly() {
     "$@" >>"$LOG" 2>&1 && return
     printf '\nThe last lines of %s:\n' "$LOG" >&2; tail -n 12 "$LOG" | sed 's/^/    /' >&2
-    if journalctl -k --since -10min --no-pager 2>/dev/null | grep -q 'Out of memory: Killed'; then
+    if journalctl -k --since -10min --no-pager 2>/dev/null | grep 'Out of memory: Killed' >/dev/null; then
         die "this server ran out of memory. Blanketfort needs 2 GB"
     fi
     die "\"$1\" failed. The lines above say why. All of it is in $LOG"
@@ -267,7 +267,7 @@ at_least nginx 1.25.1
 at_least transmission-daemon 4.1.0~
 at_least python3-acme 4.0
 version=$(dpkg-query -W -f '${Version}' transmission-daemon)
-if dpkg --compare-versions "$version" lt 4.1.5 && ! zcat -f /usr/share/doc/transmission-daemon/changelog.Debian.gz | grep -q CVE-2026-149681; then
+if dpkg --compare-versions "$version" lt 4.1.5 && ! zcat -f /usr/share/doc/transmission-daemon/changelog.Debian.gz | grep CVE-2026-149681 >/dev/null; then
     echo "    Note: this system has not patched Transmission against CVE-2026-149681 yet. A hostile"
     echo "    peer could crash the download program. It restarts by itself and holds nothing private."
 fi
@@ -380,7 +380,7 @@ quietly systemd-tmpfiles --create /etc/tmpfiles.d/blanketfort.conf
 
 step "3/6 Setting up the database"
 if [ ! -d "$STATE/pg" ]; then
-    pg_lsclusters -h | grep -q "^$PG *blanketfort " && quietly pg_dropcluster --stop "$PG" blanketfort
+    pg_lsclusters -h | grep "^$PG *blanketfort " >/dev/null && quietly pg_dropcluster --stop "$PG" blanketfort
     install -d -o postgres -g postgres -m 700 "$STATE/pg"
     quietly pg_createcluster "$PG" blanketfort -d "$STATE/pg" --locale C.UTF-8 --start-conf auto
 fi
@@ -443,6 +443,7 @@ quietly systemctl restart blanketfort-firewall.service
 
 # On an ordinary home line, seconds of film pile up here on their way to a browser, and everything
 # else for it waits behind them. With less of that in the kernel, a page takes one second, not ten.
+mkdir -p /etc/sysctl.d
 echo 'net.ipv4.tcp_notsent_lowat = 131072' >/etc/sysctl.d/60-blanketfort.conf
 { echo 131072 >/proc/sys/net/ipv4/tcp_notsent_lowat; } 2>>"$LOG" || true
 

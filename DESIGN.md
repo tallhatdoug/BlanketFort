@@ -89,6 +89,7 @@ Which show, season and episode something is comes from its title: `S01E02`, a da
 - **Removing someone** takes their seat, their messages and their vote, and bars their network address from that link until the link changes. The address is only kept in memory. Others in the same home who have not joined yet are turned away too.
 - **Chat** is built as text, never as HTML. Links are not clickable, because in a room of strangers they are how people get tricked. The last 500 messages are kept until the room closes.
 - **A message is said once,** in the same order for everyone. The page gives each one a key and shows it in grey until it is there. If no answer comes, it sends it again, and the server knows it by its key.
+- **A phone's keyboard moves nothing but the messages.** Safari does not make the page smaller when its keyboard comes. It pushes the page up, film and all, and lets it drop back later. So the room shrinks to what will be left the moment someone taps the field, by as much as last time, and the field is in sight before Safari looks for it. Sending keeps the keyboard up (`static/keyboard.js`).
 - **Names** cannot be borrowed. A second Ana becomes *Ana 2*, look-alike letters included, and nobody can call themselves Host.
 - **Votes** live in memory, one per person, and are used up when their title goes on. A vote is the only time guests of a room see the library's titles.
 
@@ -172,6 +173,7 @@ These were tried separately, mostly on Ubuntu:
 | Playing on | Votes and episodes that start with nobody in charge, everyone within 20 ms of each other |
 | Rooms | Six people on phone to desktop screens, usually within 0.15 s of each other, one on a slow link. Chrome, WebKitGTK (Safari's engine) and a Firefox-based browser together. 150 people in one room with a busy chat, for 10% of one core |
 | Several tabs | Two of one person in each of those browsers, up to four in Chrome. On a 12 Mbit/s line, offline, with answers lost, buttons pressed twice, the web app restarted, a line gone dead. Every message arrived once |
+| Phone keyboards | With a pretend keyboard in Chrome and in `tests/keyboard.test.mjs`. No real iPhone |
 | Poor lines | Packets lost, gaps, swings and too little speed, emulated packet by packet, in those three browsers. `tests/sync.test.mjs` runs the same lines against a model of a video |
 | Failures | Website, database, web app and the whole server restarted in the middle of a film or an intermission |
 | TVs | Only a pretend one, inside a browser |

@@ -445,8 +445,15 @@ button.line:hover .letters { color: var(--red); }
   .nofilm .stage .notice { top: 26px; }
   .nofilm.asking .stage, .nofilm:not(.guest) .stage { display: none; }
 }
-@media (max-width: 620px) and (pointer: coarse) {           /* the keyboard is up */
+@media (max-width: 620px) and (pointer: coarse), (max-height: 460px) and (pointer: coarse) {     /* the keyboard is up */
   .typing .desk, .typing .top { display: none; }
+  .typing .talk form { padding-bottom: 8px; }
+}
+@media (max-width: 620px) and (pointer: coarse) {
+  /* What is left goes to the last few messages first, and the film takes the rest. */
+  .typing:not(.nofilm) .stage { flex: 0 1 56.25vw; min-height: 0; }
+  .typing:not(.nofilm) .screen { flex: 1; height: auto; }
+  .typing .side { flex: 1 0 168px; }
 }
 @media (max-height: 460px) and (orientation: landscape) {
   .side .top { display: none; }

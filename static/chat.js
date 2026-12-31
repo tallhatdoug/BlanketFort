@@ -76,6 +76,11 @@ export function createChat(parts, { me, send, actions, missing }) {
     parts.unsent.hidden = !words;
   }
 
+  // Pressing a button here must not take the field's place, or a phone puts its keyboard away.
+  for (const button of [parts.form.querySelector("button"), parts.newer]) {
+    if (button) button.addEventListener("pointerdown", (event) => event.preventDefault());
+  }
+
   parts.form.addEventListener("submit", (event) => {
     event.preventDefault();
     const said = parts.words.value.trim();

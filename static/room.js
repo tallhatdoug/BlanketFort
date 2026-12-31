@@ -4,6 +4,7 @@ import { addTracks, api, clockTime, copy, el, fill, memory, once, put, read, rol
 import { createBallot } from "/static/ballot.js";
 import { createChat } from "/static/chat.js";
 import { createInterval } from "/static/interval.js";
+import { fitToKeyboard } from "/static/keyboard.js";
 import { createLive } from "/static/live.js";
 import { createTurn } from "/static/onetab.js";
 import { above, createPeople, personButtons } from "/static/people.js";
@@ -595,19 +596,7 @@ function callToVote() {
   voteOver = chat.note("There’s a vote on what to watch" + (resting() ? "." : " next."), resting() && !narrow.matches ? null : button);
 }
 
-// A phone's keyboard covers the lower half of the page. This keeps the film and the last few
-// messages in what is left.
-if (window.visualViewport) {
-  window.visualViewport.addEventListener("resize", () => {
-    const view = window.visualViewport;
-    const covered = document.documentElement.clientHeight - view.height > 120 && view.scale < 1.05;
-    hall.style.height = narrow.matches && covered ? view.height + "px" : "";
-    if (narrow.matches && covered) window.scrollTo(0, 0);
-    chat.shown();
-  });
-}
-$("words").addEventListener("focus", () => hall.classList.add("typing"));
-$("words").addEventListener("blur", () => hall.classList.remove("typing"));
+fitToKeyboard(hall, () => chat.shown());
 
 // Showing things
 

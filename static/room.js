@@ -44,6 +44,9 @@ let waiting = false;    // it stands ahead of the room until the room is there,
 let loading = false;    // or is still getting there
 let stuckSince = 0;
 let warned = null;      // the film about which the connection has been called too slow
+let strict = false;     // this browser has refused to play without a press of a button
+let pressed = 0;        // when Play was last pressed here
+let wrong = "";         // the last thing that went wrong in here, for whoever asks
 let needs = 0;          // Mbit/s it takes to watch the film that is on
 let told = "ok";
 let blocked = false;    // the browser wants a tap before it plays sound
@@ -295,11 +298,33 @@ function normalSpeed() { chase.reset(); waiting = loading = false; setSpeed(1); 
 
 function start() {
   const attempt = video.play();
-  if (attempt) attempt.then(() => { blocked = false; }, (refusal) => { blocked = refusal.name === "NotAllowedError"; });
+  if (attempt) {
+    attempt.then(() => { blocked = false; }, (refusal) => {
+      blocked = refusal.name === "NotAllowedError";
+      if (blocked) strict = true;
+    });
+  }
 }
 
+// Four times a second, and whenever there is news. Whatever goes wrong in here must not stop the
+// next time, or a film would play on with nobody at the controls.
 function follow() {
+  try { obey(); } catch (problem) { mishap(problem); }
+}
+
+function mishap(problem) {
+  const words = String((problem && problem.stack) || problem).slice(0, 600);
+  if (words !== wrong) console.error(problem);
+  wrong = words;
+}
+
+function obey() {
   if (!state || over || !clock.ready) return;
+  // An add-on that asks before it lets a film play may put another element in this one's place.
+  if (!video.isConnected && Date.now() - Number(memory.get("replaced")) > 60000) {
+    memory.set("replaced", String(Date.now()));
+    return location.reload();
+  }
   const now = clock.now();
   const moment = momentAt(state, now);
   const target = moment.pos;
@@ -308,20 +333,25 @@ function follow() {
   if (interval !== moment.left > 0) { interval = moment.left > 0; changed = performance.now(); }
   const soon = moment.left || (moment.next ? moment.next.in : 0);
   if (soon > 0 && soon < 0.26) setTimeout(follow, soon * 1000 + 1);       // on the dot, on every screen
-  showTime(target);
-  intermission.draw(state, moment);
-  upNext(state, moment, now);
-  report();
+  try {                 // what is shown is one thing, what plays another
+    showTime(target);
+    intermission.draw(state, moment);
+    upNext(state, moment, now);
+    report();
+  } catch (problem) { mishap(problem); }
   // At the end, wait a moment for the server to say when the next one starts, if there is one.
   if (!state.media || target < state.duration - 0.25) { ended = 0; answered = false; } else if (!ended) ended = performance.now();
   if (state.starts) answered = true;
   const done = ended > 0 && (!state.upcoming || answered || performance.now() - ended > 1500);
   if (done !== finished) { finished = done; arrange(); }
   if (turn.waiting) return tell();
-  if (!state.media || video.readyState === 0) return;
+  if (!state.media) return;
+  const stopped = !state.playing || interval || target >= state.duration;
+  // Someone who has just pressed Play here is a moment ahead of the news that it plays.
+  if (stopped && !video.paused && performance.now() - pressed > 1500) video.pause();
+  if (video.readyState === 0) return;
 
-  if (!state.playing || interval || target >= state.duration) {
-    if (!video.paused) video.pause();
+  if (stopped) {
     normalSpeed();
     jumpedTo = null;
     if (!video.seeking && drifted(video.currentTime - target, 0.05)) jump(target);
@@ -355,7 +385,7 @@ function follow() {
     ready: !video.seeking && video.readyState > 2, settling: performance.now() - changed < 6000, end: state.duration,
   });
   if (todo.jump !== undefined) jump(todo.jump);
-  waiting = Boolean(todo.hold);
+  waiting = Boolean(todo.hold) && !strict;      // where only a press starts a film, it is not stopped for a moment
   if (waiting) {
     if (!video.paused) video.pause();
     if (todo.soon) setTimeout(follow, todo.soon * 1000 + 1);      // on the dot
@@ -413,7 +443,16 @@ document.addEventListener("visibilitychange", () => {
 const control = (action) => telling(api("POST", path("/control"), action));
 
 const here = () => momentAt(state, clock.now()).pos;
-const toggle = () => { blocked = false; control({ do: state.playing && !interval ? "pause" : "play" }); };
+function toggle() {
+  const play = !(state.playing && !interval);
+  blocked = false;
+  // Some browsers only let a film start from the press of a button itself. For whoever presses, this is it.
+  if (play && state.media && video.readyState > 0 && video.paused && !turn.waiting && !tv.on && here() < state.duration - 1) {
+    pressed = performance.now();
+    start();
+  }
+  control({ do: play ? "play" : "pause" });
+}
 $("play").onclick = $("resume").onclick = toggle;
 // Says which one, so that pressing twice, or two people at once, do not skip one.
 const playNext = () => control({ do: "next", media: state.upcoming && state.upcoming.id });
@@ -427,7 +466,16 @@ $("seek").oninput = () => { dragging = true; showTime(Number($("seek").value)); 
 $("seek").onchange = () => { dragging = false; control({ do: "seek", to: Number($("seek").value) }); };
 $("volume").oninput = () => { video.volume = Number($("volume").value); video.muted = false; };
 $("mute").onclick = () => { video.muted = !video.muted; };
-video.onvolumechange = () => $("mute").setAttribute("aria-pressed", String(video.muted));
+// The strictest setting of some browsers turns off pictures like the one on this button. Then it gets words.
+const drawn = typeof SVGElement === "function" && document.createElementNS("http://www.w3.org/2000/svg", "svg") instanceof SVGElement;
+function showSound() {
+  $("mute").setAttribute("aria-pressed", String(video.muted));
+  if (drawn) return;
+  $("mute").className = "mute worded";
+  put($("mute"), video.muted ? "Unmute" : "Mute");
+}
+video.onvolumechange = showSound;
+showSound();
 $("subs").onchange = () => {
   const picked = $("subs").selectedOptions[0];
   memory.set("subtitles", Number($("subs").value) < 0 ? "" : picked.textContent);    // for the next one
@@ -650,3 +698,36 @@ arrive().catch((problem) => {
   $("wrong").textContent = problem.message;
 });
 window.addEventListener("hashchange", () => { if (location.hash.slice(1) !== code) location.reload(); });     // another room's link
+
+// With ?see in the address, the page says what it knows. For a browser that does something nobody
+// can explain from afar: a picture of this says more than a description.
+if (/[?&]see\b/.test(location.search)) {
+  const board = el("pre.see");
+  document.body.append(board);
+  const n = (number) => (typeof number === "number" ? Math.round(number * 100) / 100 : number);
+  setInterval(() => {
+    const lines = [navigator.userAgent.replace(/^Mozilla\/5\.0 /, "")];
+    try {
+      let ahead = 0;
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (video.buffered.start(i) <= video.currentTime && video.currentTime < video.buffered.end(i)) ahead = video.buffered.end(i) - video.currentTime;
+      }
+      const moment = state && clock.ready ? momentAt(state, clock.now()) : {};
+      const kept = clock.kept || {};
+      lines.push(
+        "video " + (video.paused ? "paused" : "plays") + " at " + n(video.currentTime) + " ready " + video.readyState + " net " + video.networkState
+          + " rate " + video.playbackRate + " loaded " + n(ahead) + " s ahead" + (video.isConnected ? "" : " NOT ON THE PAGE")
+          + (video.error ? " error " + video.error.code + " " + video.error.message : ""),
+        "room " + (state ? (state.playing ? "plays" : "paused") + " at " + n(moment.pos) + (state.media ? "" : " nothing on") : "not heard from")
+          + (interval ? " intermission" : "") + (over ? " over" : ""),
+        "clock " + (clock.ready ? "off by " + n(kept.offset) + " ms, answer took " + n(kept.trip) + " ms, " + n((performance.now() - kept.at) / 1000) + " s ago" : "not set"),
+        "chase " + (chase.holding ? "waits at " + n(chase.to) : chase.to === null ? "in step" : "jumped to " + n(chase.to))
+          + " jump takes " + n(chase.lead.cost.far) + " reserve " + chase.lead.reserve + " lag " + n(chase.lead.lag) + " pace " + chase.pace.rate + " slack " + n(chase.pace.slack),
+        "flags " + [blocked && "blocked", strict && "strict", turn.waiting && "other tab", tv.on && "tv", loading && "loading", waiting && "waiting",
+          document.hidden && "hidden", told && "told " + told].filter(Boolean).join(", "),
+      );
+    } catch (problem) { lines.push("cannot tell: " + problem); }
+    if (wrong) lines.push("went wrong: " + wrong);
+    put(board, lines.join("\n"));
+  }, 500);
+}

@@ -83,6 +83,7 @@ In a room: `Space` pauses, arrows skip, `F` full screen, `M` mute, `C` hides the
 | *Making it playable* takes hours | Look for a version that says x264 or H.264, or rent more cores |
 | *Waiting for disk space* | Remove something. It goes on by itself |
 | The film stops to load for one person | Their connection brings less than that title needs. Click the title in the library to see how much that is. A version of 3 to 5 GB per two hours suits most phones |
+| One browser does something odd in a room | Put `?see` after `/room` in its address, as in `/room?see#…`. The page then says what it sees. A picture of that explains more than a description |
 | Everything is gone after a restart | That is the default. Set it up again and answer `n` to the second question |
 | Someone you removed is back | *People*, *Change the link* |
 | A new version is out | Repeat step 2, or run `git pull && ./deploy.sh`. The library, rooms and settings stay, as long as you do not restart an ephemeral server |

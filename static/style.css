@@ -276,6 +276,8 @@ button.line:hover .letters { color: var(--red); }
 .desk .play { min-width: 92px; }
 .desk .sound { display: flex; align-items: center; }
 .mute { background: none; border: 0; padding: 4px 6px 4px 0; line-height: 0; }
+.mute.worded { line-height: inherit; text-decoration: underline; text-underline-offset: 4px; }      /* where pictures like this one are turned off */
+.see { position: fixed; left: 0; top: 0; z-index: 9; margin: 0; padding: 6px 8px; max-width: 100%; background: rgba(0, 0, 0, .82); color: #9f9; font: 12px/1.35 monospace; white-space: pre-wrap; pointer-events: none; }
 .mute svg { fill: #dbe3e6; }
 .mute .on, .mute .off { fill: none; stroke: #dbe3e6; stroke-width: 2; }
 .mute[aria-pressed=true] .on, .mute[aria-pressed=false] .off { visibility: hidden; }
@@ -300,7 +302,7 @@ button.line:hover .letters { color: var(--red); }
 .pick-one { background: none; border: 2px solid #dbe3e6; padding: 5px 14px; margin: 4px 12px 4px 0; font-weight: 600; }
 .pick-one:hover { background: #dbe3e6; color: #000; }
 .pick-one[aria-pressed=true] { background: var(--aisle); border-color: var(--aisle); color: #000; }
-.tabs { display: flex; padding: 2px 18px 0; border-bottom: 1px solid #2b3439; }
+.tabs { display: flex; flex-wrap: wrap; padding: 2px 18px 0; border-bottom: 1px solid #2b3439; }       /* wraps where the browser insists on wider letters */
 .tabs button {
   background: none; border: 0; border-bottom: 3px solid transparent; margin: 0 22px -1px 0; padding: 6px 0 3px;
   font: 26px/1.1 var(--board); text-transform: uppercase; color: #9fadb3;

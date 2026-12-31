@@ -43,12 +43,15 @@ main() {
         rm /etc/systemd/journald.conf.d/blanketfort.conf
         systemctl restart systemd-journald
     fi
-    [ ! -f /etc/sysctl.d/60-blanketfort.conf ] || echo 4294967295 >/proc/sys/net/ipv4/tcp_notsent_lowat
+    if [ -f /etc/sysctl.d/60-blanketfort.conf ]; then
+        echo 4294967295 >/proc/sys/net/ipv4/tcp_notsent_lowat
+        [ ! -f /etc/modules-load.d/blanketfort.conf ] || echo cubic >/proc/sys/net/ipv4/tcp_congestion_control
+    fi
     rm -rf "$STATE" /run/blanketfort /etc/blanketfort /opt/blanketfort /usr/local/bin/blanketfort /usr/local/bin/fort \
         /etc/systemd/system/blanketfort* /etc/systemd/system/nginx.service.d/blanketfort.conf \
         "/etc/systemd/system/postgresql@$version-blanketfort.service.d" \
         /etc/nginx/sites-available/blanketfort /etc/nginx/sites-enabled/blanketfort /etc/nginx/blanketfort-app.conf \
-        /etc/tmpfiles.d/blanketfort.conf /etc/sysctl.d/60-blanketfort.conf /etc/apt/preferences.d/blanketfort \
+        /etc/tmpfiles.d/blanketfort.conf /etc/sysctl.d/60-blanketfort.conf /etc/modules-load.d/blanketfort.conf /etc/apt/preferences.d/blanketfort \
         /etc/apt/sources.list.d/blanketfort-backports.sources /etc/apt/apt.conf.d/52blanketfort-upgrades \
         /etc/apt/apt.conf.d/53blanketfort-refresh /var/lib/systemd/timers/stamp-blanketfort-tls.timer \
         /var/log/blanketfort-install.log

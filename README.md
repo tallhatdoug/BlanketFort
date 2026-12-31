@@ -82,6 +82,7 @@ In a room: `Space` pauses, arrows skip, `F` full screen, `M` mute, `C` hides the
 | *Looking for people who share this*, forever | Nobody is sharing that torrent now. Take another one |
 | *Making it playable* takes hours | Look for a version that says x264 or H.264, or rent more cores |
 | *Waiting for disk space* | Remove something. It goes on by itself |
+| The film stops to load for one person | Their connection brings less than that title needs. Click the title in the library to see how much that is. A version of 3 to 5 GB per two hours suits most phones |
 | Everything is gone after a restart | That is the default. Set it up again and answer `n` to the second question |
 | Someone you removed is back | *People*, *Change the link* |
 | A new version is out | Repeat step 2, or run `git pull && ./deploy.sh`. The library, rooms and settings stay, as long as you do not restart an ephemeral server |
@@ -96,7 +97,7 @@ In a room: `Space` pauses, arrows skip, `F` full screen, `M` mute, `C` hides the
 - **Parts.** nginx, Postgres, Transmission and ffmpeg from the system's own archive, each in its own sandbox. Security updates install themselves. HTTPS only, with or without a domain.
 - **Ephemeral or persistent.** By default everything sits on an encrypted disk whose key exists only in memory, so a restart or `destroy` makes it unreadable. Persistent mode uses ordinary files.
 - **Speed.** H.264 up to 20 Mbit/s is only repackaged, in minutes. Anything else is converted. On two cores a two-hour film takes a little over an hour from 1080p HEVC, and two to three from 4K HDR. Twice the cores, nearly twice as fast.
-- **Bandwidth.** Each viewer needs the film's full bitrate, often 4 to 10 Mbit/s.
+- **Bandwidth.** Each viewer needs the film's full bitrate, often 4 to 10 Mbit/s, all the time. A speed test says less than it seems: it uses many connections, a film one. Setup switches the server to BBR, which keeps that one fast when a phone on the move loses packets.
 - **Not supported.** Archives, disc images, picture subtitles, ProRes, and films with only Dolby Vision colours.
 - **VPN.** Only downloads use it. The torrent client sits in a network whose only exit is the tunnel, so no tunnel means no traffic. Neither Mullvad nor IVPN offers port forwarding any more, so expect fewer peers. IVPN's US servers are left out, [as IVPN asks](https://www.ivpn.net/knowledgebase/general/do-you-allow-p2p-or-bittorrent-or-torrents-downloading/). `destroy` gives the device slot back. For Mullvad it asks for your number again.
 

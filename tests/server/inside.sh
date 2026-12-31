@@ -72,6 +72,7 @@ plays_on() {
     local site code room title reads
     say "One episode after another"
     [ "$(cat /proc/sys/net/ipv4/tcp_notsent_lowat)" = 131072 ] || fail "film can pile up in front of everything else"
+    [ "$(cat /proc/sys/net/ipv4/tcp_congestion_control)" = bbr ] || fail "a lost packet slows a film down"
     site=$(fort link "long day") site=${site%%/s/*}
     ask() { web -f -b /tmp/host -c /tmp/host -H "Origin: $site" -H 'Content-Type: application/json' -d "$2" "$site/api/$1"; }
     code=$(fort room "harbour lights" | grep -o '#[A-Z0-9]*' | tr -d '#')

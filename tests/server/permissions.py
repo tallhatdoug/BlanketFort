@@ -94,6 +94,7 @@ wrong += host.ask("POST", "/api/public", {"on": True}, "https://elsewhere.exampl
 reads = cohost.get("GET", ROOM)["reads"]
 wrong += [stranger.ask("GET", reads + what)[0] for what in ("", "/film", "/films", "/link")] != [200, 200, 200, 404]
 wrong += stranger.ask("POST", reads + "/control", {"do": "pause"})[0] != 404
+wrong += not 0 < stranger.get("GET", reads + "/film")["film"]["needs"] < 100           # Mbit/s to keep up with it
 host.get("POST", seat[cohost], {"do": "remove"})
 wrong += any(cohost.ask("GET", path)[0] not in (401, 403) for path in (ROOM, "/api/queue", "/api/library", reads + "/film"))
 for one in host.get("GET", "/api/rooms")["rooms"]:

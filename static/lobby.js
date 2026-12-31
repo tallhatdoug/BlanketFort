@@ -133,7 +133,8 @@ function details(film) {
         (title) => api("POST", "/api/media/" + film.id + "/rename", { title })) }, "Rename"),
       inCharge() && sure(el("button.also.grave", { type: "button" }, "Remove"), "Remove for good?",
         act(async () => { await api("POST", "/api/media/" + film.id + "/remove"); await refresh(); })),
-      el("p", {}, film.width + " by " + film.height + ", " + bytes(film.size) + "." + subs),
+      el("p", {}, film.width + " by " + film.height + ", " + bytes(film.size) + ". To watch it, a connection has to bring "
+        + (film.size * 8 / Math.max(1, film.duration) / 1e6).toFixed(1) + " Mbit/s." + subs),
       el("p.raw", {}, link, " Only for a player like VLC, mpv or a TV. It works for 12 hours, for anyone who has it." +
         (inCharge() ? " To invite people, use Watch together." : ""))));
 }

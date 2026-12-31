@@ -7,7 +7,7 @@ import { createInterval } from "/static/interval.js";
 import { createLive } from "/static/live.js";
 import { createTurn } from "/static/onetab.js";
 import { above, createPeople, personButtons } from "/static/people.js";
-import { Clock, Pace, momentAt } from "/static/sync.js";
+import { Chase, Clock, momentAt } from "/static/sync.js";
 import { createTV } from "/static/tv.js";
 import { createUpNext } from "/static/upnext.js";
 
@@ -31,17 +31,19 @@ let ended = 0;          // when that was noticed
 let answered = false;   // and whether the server has said what follows
 let everyone = [];      // who is here
 let loaded = null;      // id of the film in the video element
-const pace = new Pace();
-const cost = { near: 0.08, far: 0.3, tv: 1.5 };   // seconds lost by jumping within what is loaded,
-                                        // beyond it, or on a TV. Learned as this device goes along
-let jumped = 0;         // when it last jumped, where to, and which kind
+const chase = new Chase();     // keeps the video where the room is. sync.js says how
+let slow = 1.5;         // seconds a jump takes on a TV. Learned as it goes along
+let jumped = 0;         // when it last jumped, and where to
 let jumpedTo = null;
-let kind = "near";
 let changed = 0;        // when the host last did something
 let wasAt = 0;          // where the video was a moment ago
 let starved = false;    // it stands still until more of it arrives. Asking the browser is not enough:
                         // WebKit on Linux says so of a big file even while it plays
+let waiting = false;    // it stands ahead of the room until the room is there,
+let loading = false;    // or is still getting there
 let stuckSince = 0;
+let warned = null;      // the film about which the connection has been called too slow
+let needs = 0;          // Mbit/s it takes to watch the film that is on
 let told = "ok";
 let blocked = false;    // the browser wants a tap before it plays sound
 let dragging = false;
@@ -90,7 +92,6 @@ const join = once(async () => {
       memory.set("room-" + code, room.id);
     }
     room = await api("GET", "/api/rooms/" + room.id);
-    clock.forget(60000);
     if (!clock.ready) await clock.sample();
   } catch (problem) {
     $("wrong").textContent = problem.message;
@@ -138,6 +139,10 @@ async function look(what) {
 const live = createLive(() => room.reads + "/events", {
   async state(fresh) {
     const first = !state;
+    // The same film at the same place is news about something else, and nothing to start over for.
+    const now = clock.ready ? clock.now() : 0;
+    const where = (one) => [one.media, one.playing, Math.round(momentAt(one, now).pos * 10)].join();
+    if (first || where(state) !== where(fresh)) chase.reset();
     state = fresh;
     changed = performance.now();
     if (state.media !== loaded) {
@@ -217,7 +222,8 @@ function unload() {
 async function load(media) {
   const wanted = performance.now() - joined < 5000;       // or else it just happens to begin
   loaded = media;
-  pace.reset();
+  chase.reset();
+  waiting = loading = false;
   if (!media) {
     unload();
     turn.give();
@@ -233,6 +239,7 @@ async function load(media) {
   addTracks(video, media, film.subs);
   video.poster = "/media/" + media + "/poster.jpg";
   if (turn.ask(wanted)) video.src = film.src; else unload();
+  needs = film.needs;
   showFilm(film);
 }
 
@@ -244,6 +251,8 @@ function again() {
 }
 video.addEventListener("error", again);
 video.addEventListener("playing", () => { failures = 0; });
+// It may have got somewhere ahead of the room, and is to stand still there. See to that at once.
+for (const kind of ["playing", "canplay"]) video.addEventListener(kind, () => { if (loading && !waiting) follow(); });
 
 // A TV says where it is only about once a second, and takes a while over every jump. So with a TV,
 // being roughly right is good enough, and trying to be exact would make it stutter.
@@ -269,22 +278,19 @@ function isLoaded(time) {
   return false;
 }
 
-// Aim a little ahead of the room, by as much as the jump itself will take.
-function catchUp(target) {
-  kind = tv.on ? "tv" : isLoaded(target + 0.5) ? "near" : "far";
-  jump(Math.min(target + cost[kind], state.duration));
-}
+// On a TV: aim a little ahead of the room, by as much as the jump itself will take. Once it is
+// moving again, compare how far it got with how long it took.
+function catchUpOnTV(target) { jump(Math.min(target + slow, state.duration)); }
 
-// Once the video is moving again, compare how far it got with how long it took.
-function learnFromJump() {
+function learnFromTV() {
   if (jumpedTo === null || video.currentTime - jumpedTo < 0.02) return;
   const lost = (performance.now() - jumped) / 1000 - (video.currentTime - jumpedTo) / video.playbackRate;
-  cost[kind] = 0.5 * cost[kind] + 0.5 * Math.min(tv.on ? 6 : 2, Math.max(0, lost));
+  slow = 0.5 * slow + 0.5 * Math.min(6, Math.max(0, lost));
   jumpedTo = null;
 }
 
 function setSpeed(rate) { if (Math.abs(video.playbackRate - rate) > 0.001) video.playbackRate = rate; }
-function normalSpeed() { pace.reset(); setSpeed(1); }
+function normalSpeed() { chase.reset(); waiting = loading = false; setSpeed(1); }
 
 function start() {
   const attempt = video.play();
@@ -330,17 +336,37 @@ function follow() {
     if (wait < 260) setTimeout(follow, wait);
     return tell();
   }
-  if (video.paused && !blocked) start();
-  tell();
-  if (video.seeking || starved) return;
-  learnFromJump();
   if (tv.on) {
-    if (drifted(video.currentTime - target)) catchUp(target);
+    if (video.paused && !blocked) start();
+    tell();
+    if (video.seeking || starved) return;
+    learnFromTV();
+    if (drifted(video.currentTime - target)) catchUpOnTV(target);
     return;
   }
-  const tooFar = pace.tooFar(video.currentTime - target, performance.now() / 1000, performance.now() - changed < 6000);
-  setSpeed(pace.rate);
-  if (tooFar && performance.now() - jumped > 1000) catchUp(target);
+  // Until someone taps, it cannot play, and there is nowhere to keep up with.
+  if (blocked) {
+    waiting = loading = false;
+    return tell();
+  }
+  const todo = chase.step({
+    now: performance.now() / 1000, target, at: video.currentTime, loaded: isLoaded,
+    ready: !video.seeking && video.readyState > 2, settling: performance.now() - changed < 6000, end: state.duration,
+  });
+  if (todo.jump !== undefined) jump(todo.jump);
+  waiting = Boolean(todo.hold);
+  if (waiting) {
+    if (!video.paused) video.pause();
+    if (todo.soon) setTimeout(follow, todo.soon * 1000 + 1);      // on the dot
+  } else if (video.paused) start();
+  loading = chase.holding;
+  setSpeed(todo.rate);
+  tell();
+  if (chase.lead.reserve >= 4 && warned !== loaded) {
+    warned = loaded;
+    chat.note("Your connection is slower than this one needs" + (needs ? ", which is " + needs + " Mbit/s" : "")
+      + ". It will stop to load every now and then.");
+  }
 }
 
 function tell() {
@@ -350,7 +376,7 @@ function tell() {
   else if (finished) notice(choosing() ? "" : "The end");
   else if (turn.waiting) offer("Playing in another tab ", "Watch here", () => { turn.insist(); load(loaded); });
   else if (blocked && state.playing) offer("", "Tap to join with sound", () => { blocked = false; start(); });
-  else if (state.playing) notice("");
+  else if (state.playing) notice(stuckSince && performance.now() - stuckSince > 1500 ? "Loading" : "");
   else if (state.pos > 0.5) notice("Paused");
   else notice(canControl() ? "Press play when everyone is here" : "Starting soon");
 }
@@ -366,7 +392,7 @@ function offer(words, button, action) {
 // Lets the host see who is stuck, without waiting for them to say so.
 function report() {
   const running = state.playing && !interval;
-  const stuck = running && state.media && !video.paused && starved;
+  const stuck = running && state.media && (loading || (!video.paused && starved));
   if (!stuck) stuckSince = 0; else if (!stuckSince) stuckSince = performance.now();
   const condition = turn.waiting || (document.hidden && video.paused && running) ? "away"
     : stuckSince && performance.now() - stuckSince > 1000 ? "buffering" : "ok";
@@ -376,7 +402,9 @@ function report() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && room && clock.ready) clock.sample().then(follow, () => {});
+  if (document.hidden || !room) return;
+  chase.reset();                        // it fell behind because nobody looked, not for want of film
+  if (clock.ready) clock.sample().then(follow, () => {});
 });
 
 // Controls

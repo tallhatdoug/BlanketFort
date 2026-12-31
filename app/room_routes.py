@@ -56,8 +56,11 @@ async def room_film(app, req, who, room):
     """Title and subtitles of whatever the room is showing now."""
     await app.member(who, room)
     media = (await app.room(room)).playback.media_id
-    film = media and await app.one("SELECT id, title, duration, subs FROM media WHERE id = %s", media)
-    return {"film": film and {**film, "src": app.film_address(who, media)}}
+    film = media and await app.one("SELECT id, title, duration, subs, size_bytes AS size FROM media WHERE id = %s", media)
+    if not film:
+        return {"film": None}
+    needs = round(film.pop("size") * 8 / max(1, film["duration"]) / 1e6, 1)       # Mbit/s to keep up with it
+    return {"film": {**film, "needs": needs, "src": app.film_address(who, media)}}
 
 
 @route("GET", "/api/rooms/{room}/events")

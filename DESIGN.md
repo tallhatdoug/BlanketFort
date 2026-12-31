@@ -96,6 +96,10 @@ Which show, season and episode something is comes from its title: `S01E02`, a da
 
 The server keeps one fact per room: the film was here at this moment, and is playing or paused. Each browser works out the server's clock and compares. Under 60 ms it does nothing, under a second it plays 5 or 10% faster or slower until it fits, and beyond that it jumps. Some browsers lose a moment with every change of speed, WebKit on Linux the most. One that is thrown off by that may stay up to 0.4 seconds off. The host's player follows the same rules.
 
+- **The clock** comes from round trips to the server. An answer can be wrong by half its trip, plus what two clocks drift apart afterwards, and the one with the least doubt is kept. On a line that is full of film, answers queue behind it, so a quick one from minutes ago says more than a slow one from just now.
+- **A jump aims ahead of the room,** at where the room will be by the time this device can play again, and the film waits there until the room arrives. So everyone starts on the same frame after the host moves the film, whatever their line. How long a jump takes is learned as it goes.
+- **A line slower than the film** runs dry again and again. Every time that happens soon after catching up, the next jump loads more before going on, up to ten seconds. With 6 Mbit/s for a film that needs 8, that is ten seconds of *Loading* and twenty of film, instead of a stop every three seconds. The person is told once what the film needs. Nothing else can be done for them with one file per film.
+
 **Intermissions** are part of that fact, not a timer: at this point in the film, stand still for this long. Browser and server do the same sums (`static/sync.js`, `app/rooms.py`), so a break begins and ends everywhere without a signal, even when the host has left or the server restarts. ffmpeg finds the longest silence near the middle and near every full hour, and the break moves there.
 
 ## Two connections, not one
@@ -105,8 +109,24 @@ A browser puts everything that carries the login cookie on one HTTP/2 connection
 - **News from a room and the clock come without the cookie,** because browsers [keep those requests on a connection of their own](https://fetch.spec.whatwg.org/#connections). The address says who is asking, as a film's does. It is good for a day or so, only for reading, and only for that room (`static/live.js`).
 - **One tab has the film.** The one opened last gets it, and when it closes, the one before carries on (`static/onetab.js`).
 - **Less film waits in the kernel.** Setup limits how much is handed over ahead of time (`tcp_notsent_lowat`), so that pages do not queue behind it. Full speed stays the same.
+- **Less film waits on the way.** Linux fills every buffer between here and the viewer until something is lost (CUBIC). On a phone network those hold seconds of data, and a pause sits behind them: 2 seconds on a full line. Setup switches to BBR, which sends as fast as data really arrives: 0.07 seconds.
 
 With an 8 Mbit/s film on a 12 Mbit/s line, a pause arrives after 0.03 seconds instead of 2.4, and someone who opens a second tab is in the room after 2 seconds instead of 30.
+
+## Phones on the move
+
+A speed test opens many connections to a server nearby. A film is one connection to a server that may be far away, and that is another matter.
+
+| An 8 Mbit/s film for 100 seconds, on a line that tests at 44 Mbit/s | CUBIC, Linux's default | BBR |
+|---|---|---|
+| 1 packet in 1000 lost, server 120 ms away | stood still for 64 s, in 26 stops | 0.4 s |
+| 1 in 200 lost | stood still for 89 s | 1 s |
+| no signal for 3 s, every 20 s | fine | fine |
+| between 3 and 44 Mbit/s, back and forth | fine | fine |
+
+CUBIC takes every lost packet for a full line and halves its speed. A moving phone loses packets for other reasons. BBR is in every Debian and Ubuntu kernel, and setup turns it on (`net.ipv4.tcp_congestion_control`). Gaps are covered by what browsers load ahead: Chrome about 20 seconds, Firefox 45, and nothing at all before someone has joined. In a paused room that is 23 MB for this film, once.
+
+What no setting helps is a line that brings less than the film needs, all the time. The library says what each title needs. `tests/` has no mobile network in it: these figures are from a line emulated packet by packet, with Chrome, Firefox and WebKitGTK. An iPhone was not among them.
 
 ## TVs
 
@@ -152,6 +172,7 @@ These were tried separately, mostly on Ubuntu:
 | Playing on | Votes and episodes that start with nobody in charge, everyone within 20 ms of each other |
 | Rooms | Six people on phone to desktop screens, usually within 0.15 s of each other, one on a slow link. Chrome, WebKitGTK (Safari's engine) and a Firefox-based browser together. 150 people in one room with a busy chat, for 10% of one core |
 | Several tabs | Two of one person in each of those browsers, up to four in Chrome. On a 12 Mbit/s line, offline, with answers lost, buttons pressed twice, the web app restarted, a line gone dead. Every message arrived once |
+| Poor lines | Packets lost, gaps, swings and too little speed, emulated packet by packet, in those three browsers. `tests/sync.test.mjs` runs the same lines against a model of a video |
 | Failures | Website, database, web app and the whole server restarted in the middle of a film or an intermission |
 | TVs | Only a pretend one, inside a browser |
 | VPN | A stand-in for Mullvad and IVPN, with packet counters. The tunnel was cut and its service killed during downloads. Nothing left outside it |

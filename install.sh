@@ -443,9 +443,16 @@ quietly systemctl restart blanketfort-firewall.service
 
 # On an ordinary home line, seconds of film pile up here on their way to a browser, and everything
 # else for it waits behind them. With less of that in the kernel, a page takes one second, not ten.
-mkdir -p /etc/sysctl.d
+mkdir -p /etc/sysctl.d /etc/modules-load.d
 echo 'net.ipv4.tcp_notsent_lowat = 131072' >/etc/sysctl.d/60-blanketfort.conf
 { echo 131072 >/proc/sys/net/ipv4/tcp_notsent_lowat; } 2>>"$LOG" || true
+# A phone on the move loses a packet now and then. Linux takes every one as a sign that the line is
+# full and slows down: with one in a thousand lost, a film gets 5 Mbit/s of a line that has 44. BBR
+# goes by what really arrives, and keeps the queues short while it is at it.
+if modprobe tcp_bbr 2>>"$LOG" && { echo bbr >/proc/sys/net/ipv4/tcp_congestion_control; } 2>>"$LOG"; then
+    echo tcp_bbr >/etc/modules-load.d/blanketfort.conf
+    echo 'net.ipv4.tcp_congestion_control = bbr' >>/etc/sysctl.d/60-blanketfort.conf
+fi
 
 edit=(-e "s/@HOST@/$URL_HOST/g")
 if [ -n "$IS_IP" ]; then edit+=(-e '/^#DOMAIN#/d' -e 's/@DEFAULT@/ default_server/'); else edit+=(-e 's/^#DOMAIN# \?//' -e 's/@DEFAULT@//'); fi
